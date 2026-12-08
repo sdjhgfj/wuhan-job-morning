@@ -24,11 +24,11 @@ function url(base, path) {
   return "";
 }
 function failure(error) {
-  const code = error.status || error.cause?.code || error.code || error.name;
+  const code = error.status || error.cause?.code || (typeof error.code === "string" ? error.code : error.name);
   if (code === 404 || code === 410 || code === "ENOTFOUND")
     return ["入口失效", code];
   if ([401, 403, 429].includes(code)) return ["访问受限", code];
-  if (/timeout/i.test(code)) return ["访问超时", code];
+  if (/timeout|timedout/i.test(code)) return ["访问超时", code];
   if (/^E(?:CONN|PIPE|HOST|NET)|UND_ERR_SOCKET/.test(code))
     return ["连接失败", code];
   return [typeof code === "number" ? "网站返回错误" : "读取或解析失败", code];
