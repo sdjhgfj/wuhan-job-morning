@@ -83,4 +83,25 @@ module.exports = [
     "school",
     "南京",
   ],
+  [
+    "湖北省公务员考试",
+    "https://rst.hubei.gov.cn/hbrsksw/zlplks/jglyks/",
+    "省考",
+    "civil",
+    "武汉",
+  ],
+  [
+    "江苏省公务员招考公告",
+    "https://jshrss.jiangsu.gov.cn/col/col93730/index.html",
+    "省考",
+    "civil",
+    "南京",
+  ],
+  [
+    "南京市委组织部公务员工作",
+    "https://zzb.nanjing.gov.cn/gwygz/",
+    "省考",
+    "civil",
+    "南京",
+  ],
 ];

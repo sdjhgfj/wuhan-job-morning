@@ -125,7 +125,7 @@ function official(source) {
   const host = URL.canParse(source) ? new URL(source).hostname : "";
   return /(?:^|\.)gov\.cn$|(?:^|\.)edu\.cn$|(?:^|\.)whptc\.org$/.test(host);
 }
-function publicExam(get, base, location, employment) {
+function publicExam(get, base, location, employment, civil = false) {
   if (!official(base.source) || !locationCity(location, base.city)) return null;
   const explicit =
     /事业编制|事业编$/.test(employment) &&
@@ -133,7 +133,7 @@ function publicExam(get, base, location, employment) {
   const unified =
     /事业单位.{0,12}公开招聘/.test(base.title) &&
     !/编外|非事业编|合同制|派遣|聘期制|人事代理/.test(base.title + employment);
-  if (!explicit && !unified) return null;
+  if (!civil && !explicit && !unified) return null;
   const bachelor = get(/^本科(?:阶段)?(?:专业(?:名称)?(?:及代码)?(?:要求)?)$/);
   const master = get(
     /^(?:硕士|研究生)(?:阶段)?专业(?:名称)?(?:及代码)?(?:要求)?$/,
@@ -163,7 +163,7 @@ function rowsToJobs(rows, base) {
     const row = cells.map((c) => String(c || "").trim());
     if (
       row.some((c) =>
-        /^(岗位名称|招聘岗位|职位名称|岗位名称及类别|岗位|招聘岗位名称)$/.test(
+        /^(岗位名称|招聘岗位|职位名称|岗位名称及类别|岗位|招聘岗位名称|职位|招录职位|职位名称及代码)$/.test(
           c,
         ),
       )
@@ -174,16 +174,20 @@ function rowsToJobs(rows, base) {
     if (!header) continue;
     const get = (re) => row[header.findIndex((c) => re.test(c))] || "";
     const title = get(
-      /^(岗位名称|招聘岗位|职位名称|岗位名称及类别|岗位|招聘岗位名称)$/,
+      /^(岗位名称|招聘岗位|职位名称|岗位名称及类别|岗位|招聘岗位名称|职位|招录职位|职位名称及代码)$/,
     );
     if (!title || /合计|小计/.test(title)) continue;
     const unit =
-      get(/^(用人单位|招聘单位|单位名称|招聘单位名称)$/) || base.unit;
-    const code = get(/岗位代码|职位代码/),
+      get(
+        /^(用人单位|招聘单位|单位名称|招聘单位名称|招录机关|招录单位|单位)$/,
+      ) || base.unit;
+    const code = get(/岗位代码|职位代码|职位编号/),
       count = get(
-        /^(招聘人数|计划数|招聘计划数|岗位人数|计划人数|招聘数量|招聘计划)$/,
+        /^(招聘人数|计划数|招聘计划数|岗位人数|计划人数|招聘数量|招聘计划|招录人数|录用人数|招考人数|招录计划|拟招录人数)$/,
       );
-    let location = get(/工作地点|工作地址|工作区县/) || base.location;
+    let location =
+      get(/工作地点|工作地址|工作区县|职位所在地|工作地区|职位地区/) ||
+      base.location;
     const employment = get(/用工|编制|聘用/);
     if (
       /湖北/.test(location) &&
@@ -193,9 +197,26 @@ function rowsToJobs(rows, base) {
       location += "（武汉地点待确认）";
     const city = locationCity(location, base.city);
     const rules = require("./requirements")(get, "");
-    const intake = get(/招聘对象|毕业届别|毕业年份|招聘范围/);
-    const eligible =
-      rules.year || cohort(intake) || (!intake ? base.intake : null);
+    const intake = get(/招聘对象|招录对象|招考对象|毕业届别|毕业年份|招聘范围/);
+    const civil = base.category === "省考";
+    const conditions = header
+      .map((h, i) =>
+        /户籍|生源|基层|政治面貌|其他条件|其他要求|备注/.test(h) && row[i]
+          ? h + "：" + row[i]
+          : "",
+      )
+      .filter(Boolean);
+    const civilText = [intake, ...conditions].join(" ");
+    const civilIntake = cohort(civilText);
+    const excludesGraduates =
+      /限(?:往届|社会人员)|不(?:接受|招录)应届|服务期满|退役士兵|基层工作[经历经验]*[须满需]?\s*[一二三四五1-9]/.test(
+        civilText,
+      );
+    const eligible = civil
+      ? excludesGraduates
+        ? null
+        : civilIntake
+      : rules.year || cohort(intake) || (!intake ? base.intake : null);
     const evidence = header
       .map((h, i) => (h && row[i] ? h + "：" + row[i] : ""))
       .filter(Boolean)
@@ -212,7 +233,13 @@ function rowsToJobs(rows, base) {
       city: city || base.city,
       cityConfirmed: Boolean(city),
       intake: eligible,
-      publicExam: publicExam(get, { ...base, city }, location, employment),
+      publicExam: civil
+        ? null
+        : publicExam(get, { ...base, city }, location, employment),
+      civilExam: civil
+        ? publicExam(get, { ...base, city }, location, employment, true)
+        : null,
+      conditions: civil ? conditions : [],
       school: school.test(unit + title + base.title),
       nature:
         nature(get(/用工|编制|聘用/)) === "见原公告"
@@ -258,7 +285,8 @@ async function article(a, src) {
     source: a.url,
     unit: src[0],
     title: a.name,
-    category: /教师/.test(a.name) ? "教师" : src[2],
+    category:
+      src[3] === "civil" ? "省考" : /教师/.test(a.name) ? "教师" : src[2],
     location: city + "工作地点待确认",
     attachments,
     apply:
@@ -299,6 +327,13 @@ async function article(a, src) {
       ":" +
       (end[5] || "59") +
       ":59+08:00";
+  if (src[3] === "civil") {
+    const period = plain.match(
+      /(?:报名时间|报名起止时间|网上报名时间)[：:\s为]*(20\d{2})年(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[:：](\d{2})\s*(?:至|—|－|～)\s*(?:(20\d{2})年)?(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[:：](\d{2})/,
+    );
+    base.end = period ? iso(period[6] || period[1], ...period.slice(7)) : "";
+    if (period) base.start = iso(...period.slice(1, 6));
+  }
   let jobs = require("./structured")($, base, hash);
   body.find("table").each((_, t) => {
     const rows = $(t)
@@ -350,6 +385,8 @@ async function article(a, src) {
   return {
     jobs,
     lead: {
+      civil: src[3] === "civil",
+      end: base.end,
       title: a.name,
       url: a.url,
       attachments,
@@ -401,6 +438,9 @@ async function collect(day, previous) {
                 a.name,
               ) &&
               a.name.length >= 9 &&
+              (src[3] !== "civil" ||
+                (/公务员/.test(a.name) &&
+                  /公告|简章|职位表|职位简介表/.test(a.name))) &&
               (src[3] !== "school" ||
                 school.test(a.name) ||
                 (official(a.url) && /事业单位/.test(a.name))),
@@ -436,7 +476,7 @@ async function collect(day, previous) {
                   j.code && j.code !== "未公布" ? j.code : j.title;
                 if (
                   /更正|勘误/.test(a.name) &&
-                  j.publicExam &&
+                  (j.publicExam || j.civilExam) &&
                   (x.links.includes(j.source) ||
                     (j.code && j.code !== "未公布" && x.plain.includes(j.code)))
                 ) {
@@ -478,6 +518,12 @@ async function collect(day, previous) {
               leads.push(x.lead);
               continue;
             }
+            if (
+              x.lead.civil &&
+              x.lead.end &&
+              Date.parse(x.lead.end) < Date.parse(day + "T00:00:00+08:00")
+            )
+              continue;
             const verified = x.jobs.filter(
               (j) =>
                 j.publishedDate >= "2026-01-01" &&
@@ -498,7 +544,11 @@ async function collect(day, previous) {
             )
               leads.push(x.lead);
             if (
-              verified.some((j) => j.publicExam && !j.publicExam.unrestricted)
+              verified.some(
+                (j) =>
+                  (j.publicExam || j.civilExam) &&
+                  !(j.publicExam || j.civilExam).unrestricted,
+              )
             )
               leads.push(x.lead);
             for (const j of verified) {

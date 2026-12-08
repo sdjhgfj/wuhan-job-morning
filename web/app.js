@@ -179,8 +179,12 @@ function feed() {
         !j.cityConfirmed)
     )
       return false;
-    if (tab === "事业编考试")
-      return group(j) !== "已截止或取消" && Boolean(examMajor(profile, j));
+    if (tab === "事业编考试" || tab === "省考") {
+      const rule = tab === "省考" ? j.civilExam : j.publicExam;
+      return (
+        group(j) !== "已截止或取消" && Boolean(rule && examMajor(profile, j))
+      );
+    }
     if (tab === "中小学招聘" && !isSchool(j)) return false;
     if (tab === "收藏") return marks[j.id]?.saved;
     if (tab === "已报名") return marks[j.id]?.applied;
@@ -218,9 +222,10 @@ function feed() {
         )
         .filter(
           (l) =>
-            tab !== "中小学招聘" ||
-            l.school ||
-            /小学|初中|高中|中学|教师招聘|教育系统/.test(l.title),
+            (tab !== "省考" || l.civil || /公务员/.test(l.title)) &&
+            (tab !== "中小学招聘" ||
+              l.school ||
+              /小学|初中|高中|中学|教师招聘|教育系统/.test(l.title)),
         )
         .map((l) => [l.url, l]),
     ).values(),
@@ -256,7 +261,7 @@ function feed() {
       )
       .join("") +
     '</div><div class="tabs">' +
-    ["全部", "中小学招聘", "事业编考试", "收藏", "已报名"]
+    ["全部", "中小学招聘", "事业编考试", "省考", "收藏", "已报名"]
       .map(
         (t) =>
           '<button data-tab="' +
@@ -282,11 +287,23 @@ function feed() {
                 .map(
                   (job) =>
                     card(job) +
-                    (tab === "事业编考试"
+                    (tab === "事业编考试" || tab === "省考"
                       ? '<p class="summary">' +
                         e(examMajor(profile, job)) +
                         "　" +
-                        link(job.publicExam.table, "官方岗位表") +
+                        link(
+                          (job.publicExam || job.civilExam).table,
+                          "官方职位表",
+                        ) +
+                        (job.civilExam
+                          ? "　" +
+                            link(job.source, "官方公告") +
+                            "<br>" +
+                            e(
+                              (job.conditions || []).join("；") ||
+                                "户籍、生源、基层经历、政治面貌等条件见原公告",
+                            )
+                          : "") +
                         "</p>"
                       : ""),
                 )
@@ -300,8 +317,28 @@ function feed() {
       : '<p class="panel">' +
         (tab === "事业编考试"
           ? "本期暂无专业条件已确认的事业编岗位。"
-          : "当前列表暂无岗位。") +
+          : tab === "省考"
+            ? "本期暂无可确认符合专业和届别条件的省考职位。"
+            : "当前列表暂无岗位。") +
         "</p>") +
+    (tab === "省考"
+      ? '<p class="panel">' +
+        (city === "武汉"
+          ? link(
+              "https://rst.hubei.gov.cn/hbrsksw/zlplks/jglyks/",
+              "湖北省公务员考试官方入口",
+            )
+          : link(
+              "https://jshrss.jiangsu.gov.cn/art/2026/10/30/art_93730_11852195.html",
+              "江苏省2027年度省考公告（报名已结束）",
+            ) +
+            "　" +
+            link(
+              "https://zzb.nanjing.gov.cn/gwygz/202610/t20261030_6029496.html",
+              "南京市2027年度省考简章（报名已结束）",
+            )) +
+        "</p>"
+      : "") +
     "<details><summary>待核公告 · " +
     leads.length +
     "</summary>" +

@@ -203,7 +203,7 @@
     return new Date(t + 28800000).toISOString().slice(0, 10);
   }
   function examMajor(profile, job) {
-    const rule = job.publicExam;
+    const rule = job.publicExam || job.civilExam;
     if (!rule || job.professionReview) return null;
     if (rule.unrestricted) return "专业不限";
     const requirements = Object.entries(rule.stages).filter(
