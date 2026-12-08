@@ -4,6 +4,53 @@ const cheerio = require("cheerio"),
 const sources = require("./sources");
 const school =
   /中小学|附小|附中|小学|初中|中学|高中|教育系统|教师招聘|校招教师/;
+const districts = {
+  武汉: /江岸区|江汉区|硚口区|汉阳区|武昌区|青山区|洪山区|东西湖区|汉南区|蔡甸区|江夏区|黄陂区|新洲区|东湖高新区/,
+  南京: /玄武区|秦淮区|建邺区|鼓楼区|浦口区|栖霞区|雨花台区|江宁区|六合区|溧水区|高淳区|江北新区/,
+};
+function locationCity(location, city) {
+  if (!location || /待确认|待定|分配|外派|或|及其他|全国/.test(location))
+    return "";
+  if (/武汉/.test(location) && /南京/.test(location)) return "";
+  return /武汉/.test(location)
+    ? "武汉"
+    : /南京/.test(location)
+      ? "南京"
+      : districts[city]?.test(location)
+        ? city
+        : "";
+}
+function cohort(text) {
+  const years = [
+    ...text.matchAll(/(20\d{2})(?:年(?:普通高校|国内|应届)?毕业|届)/g),
+  ].map((m) => m[1]);
+  return years.includes("2027") ? 2027 : years.length ? Number(years[0]) : null;
+}
+function publication($, source) {
+  const metadata = $(
+    'meta[name="PubDate"],meta[name="pubdate"],meta[property="article:published_time"]',
+  )
+    .first()
+    .attr("content");
+  const raw =
+    metadata ||
+    $("time[datetime]").first().attr("datetime") ||
+    $("body")
+      .text()
+      .match(
+        /(?:发布时间|发布日期|发布于)[：:\s]*(20\d{2}[-年]\d{1,2}[-月]\d{1,2})/,
+      )?.[1];
+  const parts =
+    raw?.match(/(20\d{2})[-年](\d{1,2})[-月](\d{1,2})/) ||
+    source.match(/t(20\d{2})(\d{2})(\d{2})_/);
+  return parts
+    ? parts[1] +
+        "-" +
+        parts[2].padStart(2, "0") +
+        "-" +
+        parts[3].padStart(2, "0")
+    : "";
+}
 function nature(text) {
   const types = [
     ["劳务派遣", /劳务派遣/],
@@ -24,7 +71,10 @@ function url(base, path) {
   return "";
 }
 function failure(error) {
-  const code = error.status || error.cause?.code || (typeof error.code === "string" ? error.code : error.name);
+  const code =
+    error.status ||
+    error.cause?.code ||
+    (typeof error.code === "string" ? error.code : error.name);
   if (code === 404 || code === 410 || code === "ENOTFOUND")
     return ["入口失效", code];
   if ([401, 403, 429].includes(code)) return ["访问受限", code];
@@ -76,14 +126,7 @@ function official(source) {
   return /(?:^|\.)gov\.cn$|(?:^|\.)edu\.cn$|(?:^|\.)whptc\.org$/.test(host);
 }
 function publicExam(get, base, location, employment) {
-  if (
-    !official(base.source) ||
-    !/武汉|^(江岸|江汉|硚口|汉阳|武昌|青山|洪山|东西湖|汉南|蔡甸|江夏|黄陂|新洲)区/.test(
-      location,
-    ) ||
-    /待确认|待定|省内|分配|或|外派/.test(location)
-  )
-    return null;
+  if (!official(base.source) || !locationCity(location, base.city)) return null;
   const explicit =
     /事业编制|事业编$/.test(employment) &&
     !/非事业编|不纳入|不占/.test(employment);
@@ -148,13 +191,11 @@ function rowsToJobs(rows, base) {
       /省内|分配|待定/.test(location)
     )
       location += "（武汉地点待确认）";
-    if (
-      location &&
-      !/武汉|待确认|江岸|江汉|硚口|汉阳|武昌|青山|洪山|东西湖|汉南|蔡甸|江夏|黄陂|新洲|东湖/.test(
-        location,
-      )
-    )
-      continue;
+    const city = locationCity(location, base.city);
+    const rules = require("./requirements")(get, "");
+    const intake = get(/招聘对象|毕业届别|毕业年份|招聘范围/);
+    const eligible =
+      rules.year || cohort(intake) || (!intake ? base.intake : null);
     const evidence = header
       .map((h, i) => (h && row[i] ? h + "：" + row[i] : ""))
       .filter(Boolean)
@@ -168,16 +209,16 @@ function rowsToJobs(rows, base) {
       code,
       count,
       location,
-      publicExam: publicExam(get, base, location, employment),
+      city: city || base.city,
+      cityConfirmed: Boolean(city),
+      intake: eligible,
+      publicExam: publicExam(get, { ...base, city }, location, employment),
       school: school.test(unit + title + base.title),
       nature:
         nature(get(/用工|编制|聘用/)) === "见原公告"
           ? base.nature
           : nature(get(/用工|编制|聘用/)),
-      district:
-        (location.match(
-          /江岸区|江汉区|硚口区|汉阳区|武昌区|青山区|洪山区|东西湖区|汉南区|蔡甸区|江夏区|黄陂区|新洲区/,
-        ) || [])[0] || "",
+      district: location.match(districts[city || base.city] || /$^/)?.[0] || "",
       rules: require("./requirements")(get, evidence),
     });
   }
@@ -191,12 +232,34 @@ async function article(a, src) {
   const attachments = anchors($, a.url).filter((x) =>
     /\.(xlsx?|pdf|docx?)(?:$|\?)/i.test(x.url),
   );
+  const city = src[4] || "武汉";
+  const eligibility = body
+    .find("p,li")
+    .map((_, node) => $(node).text().trim())
+    .get()
+    .filter(
+      (line) =>
+        /招聘对象|面向|限报|限招|^\d+[.．、]\s*2027年普通高校毕业生/.test(
+          line,
+        ) &&
+        /2027届|2027年(?:普通高校)?毕业/.test(line) &&
+        !/境外|国（境）外|部分岗位|符合岗位表/.test(line),
+    );
   const base = {
+    city,
+    publishedDate: publication($, a.url),
+    intake: eligibility.some((line) =>
+      /面向.{0,28}2027届|招聘对象.{0,25}2027届|限招.{0,15}2027届|^\d+[.．、]\s*2027年普通高校毕业生/.test(
+        line,
+      ),
+    )
+      ? 2027
+      : null,
     source: a.url,
     unit: src[0],
     title: a.name,
     category: /教师/.test(a.name) ? "教师" : src[2],
-    location: /武汉/.test(src[0]) ? "武汉地点待确认" : "武汉工作地点待确认",
+    location: city + "工作地点待确认",
     attachments,
     apply:
       anchors($, a.url).find((x) => /报名入口|在线报名|立即申请/.test(x.name))
@@ -204,10 +267,27 @@ async function article(a, src) {
     nature: nature(a.name + plain),
     school: school.test(a.name),
   };
+  const range = plain.match(
+    /报名(?:、材料及照片上传)?时间[为：:\s]*(20\d{2})年(\d{1,2})月(\d{1,2})日\s*(\d{1,2}):(\d{2})\s*至\s*(?:(20\d{2})年)?(\d{1,2})月(\d{1,2})日\s*(\d{1,2}):(\d{2})/,
+  );
+  const iso = (year, month, date, hour, minute) =>
+    year +
+    "-" +
+    [month, date].map((v) => v.padStart(2, "0")).join("-") +
+    "T" +
+    hour.padStart(2, "0") +
+    ":" +
+    minute +
+    ":00+08:00";
+  if (range) {
+    const [, year, m, d, h, min, endYear, em, ed, eh, emin] = range;
+    base.start = iso(year, m, d, h, min);
+    base.end = iso(endYear || year, em, ed, eh, emin);
+  }
   const end = plain.match(
     /(?:报名截止(?:时间)?|报名时间截止|请于|报名时间为)[：:\s至为]*(20\d\d)年(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2})[:：](\d{2}))?/,
   );
-  if (end)
+  if (end && !range)
     base.end =
       end[1] +
       "-" +
@@ -269,7 +349,13 @@ async function article(a, src) {
   }
   return {
     jobs,
-    lead: { title: a.name, url: a.url, attachments },
+    lead: {
+      title: a.name,
+      url: a.url,
+      attachments,
+      city,
+      publishedDate: base.publishedDate,
+    },
     notice: require("./notice")($, a.name),
     links: body
       .find("a[href]")
@@ -280,12 +366,32 @@ async function article(a, src) {
 }
 async function collect(day, previous) {
   const notices = Object.assign({}, previous?.notices);
-  const jobs = new Map((previous?.jobs || []).map((j) => [j.id, j])),
+  const jobs = new Map(
+      (previous?.jobs || []).map((j) => [
+        j.id,
+        j.source === "https://www.whu.edu.cn/info/5231/279054.htm" &&
+        j.id === "whu-2027-young-en"
+          ? {
+              ...j,
+              city: "武汉",
+              cityConfirmed: true,
+              publishedDate: "2026-11-30",
+              intake: 2027,
+            }
+          : j,
+      ]),
+    ),
     leads = [],
     states = [];
   await Promise.all(
     sources.map(async (src) => {
-      const state = { name: src[0], url: src[1], time: "", status: "待核验" };
+      const state = {
+        city: src[4] || "武汉",
+        name: src[0],
+        url: src[1],
+        time: "",
+        status: "待核验",
+      };
       states.push(state);
       try {
         const $ = cheerio.load((await fetchBytes(src[1])).toString()),
@@ -312,6 +418,8 @@ async function collect(day, previous) {
               !/名单|成绩|公示|面试|资格复审|笔试安排/.test(a.name)
             )
               notices[a.url] = x.notice;
+            if (x.lead.publishedDate && x.lead.publishedDate < "2026-01-01")
+              continue;
             x.lead.school = school.test(a.name);
             if (src[0].startsWith("公考雷达")) {
               leads.push({
@@ -372,6 +480,9 @@ async function collect(day, previous) {
             }
             const verified = x.jobs.filter(
               (j) =>
+                j.publishedDate >= "2026-01-01" &&
+                j.intake === 2027 &&
+                j.cityConfirmed &&
                 j.end &&
                 Date.parse(j.end) >= Date.parse(day + "T00:00:00+08:00") &&
                 j.category !== "待核实" &&
@@ -413,7 +524,11 @@ async function collect(day, previous) {
           } catch (error) {
             logFailure("[正文或附件]", a.url, error);
             failed++;
-            leads.push({ title: a.name + "（原文读取待重试）", url: a.url });
+            leads.push({
+              title: a.name + "（原文读取待重试）",
+              url: a.url,
+              city: state.city,
+            });
           }
         }
         state.status = links.length
@@ -433,9 +548,29 @@ async function collect(day, previous) {
   for (const job of jobs.values()) {
     if (!job.professionReview) continue;
     leads.push({
+      city: job.city || "武汉",
       title: job.title + "（专业条件更正待复核）",
       url: job.professionReview,
     });
+  }
+  const sample =
+    "https://rsj.nanjing.gov.cn/njsrlzyhshbzj/202612/t20261203_6054590.html";
+  if (
+    day <= "2026-12-15" &&
+    ![...jobs.values()].some((j) => j.source === sample)
+  ) {
+    const lead = {
+      city: "南京",
+      school: true,
+      publishedDate: "2026-12-03",
+      end: "2026-12-15T16:00:00+08:00",
+      url: sample,
+      title:
+        "南京市教育系统2026年12月教师招聘（接受2027届，12月10日08:00至15日16:00报名，具体专业和岗位人数见官方附件）",
+    };
+    const index = leads.findIndex((l) => l.url === sample);
+    if (index < 0) leads.push(lead);
+    else leads[index] = lead;
   }
   const referenced = new Set(
     [...jobs.values()].map((j) => j.source).concat(leads.map((l) => l.url)),

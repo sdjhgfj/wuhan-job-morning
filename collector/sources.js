@@ -1,11 +1,7 @@
 module.exports = [
   ["武汉市教育局", "https://jyj.wuhan.gov.cn/zwdt/tsgg/", "教师"],
   ["武汉市人社局", "https://rsj.wuhan.gov.cn/", "事业单位"],
-  [
-    "武汉经开区",
-    "https://www.whkfq.gov.cn/xxgk/fdzdgk/zkly/",
-    "事业单位",
-  ],
+  ["武汉经开区", "https://www.whkfq.gov.cn/xxgk/fdzdgk/zkly/", "事业单位"],
   ["武汉大学", "https://www.whu.edu.cn/", "事业单位"],
   ["地大附属学校", "https://fsxx.cug.edu.cn/index/tzgg.htm", "教师"],
   ["国聘", "https://www.iguopin.com/", "央国企"],
@@ -20,12 +16,7 @@ module.exports = [
     "教师",
     "school",
   ],
-  [
-    "武汉市人事考试网",
-    "https://szrs.rsj.wuhan.gov.cn/whks",
-    "教师",
-    "school",
-  ],
+  ["武汉市人事考试网", "https://szrs.rsj.wuhan.gov.cn/whks", "教师", "school"],
   [
     "东湖高新区公告",
     "https://www.wehdz.gov.cn/2022/zfxxgk/fdzdgk/zkzl/",
@@ -76,5 +67,20 @@ module.exports = [
     "https://www.jiangxia.gov.cn/xxgk_22343/xxgkml_22349/zkly_73104/",
     "教师",
     "school",
+  ],
+  [
+    "南京市教育局教师招聘",
+    "https://edu.nanjing.gov.cn/bsfw/zpzk/",
+    "教师",
+    "school",
+    "南京",
+  ],
+  ["南京市人社局", "https://rsj.nanjing.gov.cn/", "事业单位", null, "南京"],
+  [
+    "南京江北新区公告",
+    "https://njna.nanjing.gov.cn/xwzx/tzgg/",
+    "教师",
+    "school",
+    "南京",
   ],
 ];

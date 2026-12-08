@@ -14,7 +14,8 @@ function postings($, base, hash) {
         location = [a.addressRegion, a.addressLocality, a.streetAddress]
           .filter(Boolean)
           .join(" ");
-      if (!/武汉/.test(location)) continue;
+      const city = ["武汉", "南京"].filter((c) => location.includes(c));
+      if (city.length !== 1) continue;
       const unit = x.hiringOrganization?.name || base.unit,
         code = x.identifier?.value || "";
       const raw = x.validThrough || "";
@@ -31,6 +32,8 @@ function postings($, base, hash) {
         code,
         title: x.title,
         location,
+        city: city[0],
+        cityConfirmed: true,
         start: x.datePosted || "",
         end,
         count: x.totalJobOpenings ? String(x.totalJobOpenings) : "",

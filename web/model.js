@@ -33,6 +33,7 @@
     score: "",
     mandarin: "",
     district: "武汉全市",
+    nanjingDistrict: "南京全市",
     categories: categories.slice(),
   });
   function match(profile, job) {

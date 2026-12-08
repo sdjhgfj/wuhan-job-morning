@@ -79,6 +79,8 @@ function facts(j) {
   return (
     '<div class="facts">' +
     fact("工作地点", j.location) +
+    fact("公告发布日期", j.publishedDate) +
+    fact("接受届别", j.intake ? j.intake + "届" : "见原公告") +
     fact("招聘人数", j.count ? j.count + " 人" : "本岗位人数未公布") +
     fact("用工性质", j.nature) +
     fact("报名截止 · 北京时间", deadline(j.end)) +
@@ -121,7 +123,7 @@ function endOfBeijingWeek(now) {
 function group(j) {
   if (marks[j.id]?.applied && j.update) return "已报名岗位进展";
   if (j.cancelled || Date.parse(j.end) < Date.now()) return "已截止或取消";
-  if (!j.location || /待确认/.test(j.location)) return "武汉地点待确认";
+  if (!j.location || /待确认/.test(j.location)) return "工作地点待确认";
   if (Date.parse(j.end) < endOfBeijingWeek(Date.now())) return "本周截止";
   if (issue.newIds?.includes(j.id)) return "本期新增";
   return "其他在招岗位";
@@ -139,8 +141,44 @@ function schoolPriority(job) {
     ? 0
     : 1;
 }
+let city = read("city", "武汉") === "南京" ? "南京" : "武汉";
+const cityOf = (item) => item.city || "武汉";
+const nanjingDistricts = [
+  "南京全市",
+  "玄武区",
+  "秦淮区",
+  "建邺区",
+  "鼓楼区",
+  "浦口区",
+  "栖霞区",
+  "雨花台区",
+  "江宁区",
+  "六合区",
+  "溧水区",
+  "高淳区",
+  "江北新区",
+];
 function feed() {
-  let rows = issue.jobs.filter((j) => {
+  const cityJobs = issue.jobs.filter((j) => cityOf(j) === city);
+  const newCount = cityJobs.filter(
+    (j) =>
+      issue.newIds?.includes(j.id) &&
+      j.intake === 2027 &&
+      j.cityConfirmed &&
+      group(j) !== "已截止或取消",
+  ).length;
+  const preferredDistrict =
+    city === "南京" ? profile?.nanjingDistrict : profile?.district;
+  let rows = cityJobs.filter((j) => {
+    if (
+      tab !== "收藏" &&
+      tab !== "已报名" &&
+      !(marks[j.id]?.applied && j.update) &&
+      (!(j.publishedDate >= "2026-01-01") ||
+        j.intake !== 2027 ||
+        !j.cityConfirmed)
+    )
+      return false;
     if (tab === "事业编考试")
       return group(j) !== "已截止或取消" && Boolean(examMajor(profile, j));
     if (tab === "中小学招聘" && !isSchool(j)) return false;
@@ -152,8 +190,9 @@ function feed() {
       (!profile ||
         (profile.categories.includes(j.category) &&
           (!j.district ||
-            profile.district === "武汉全市" ||
-            profile.district === j.district)))
+            !preferredDistrict ||
+            preferredDistrict.endsWith("全市") ||
+            preferredDistrict === j.district)))
     );
   });
   rows.sort(
@@ -167,12 +206,16 @@ function feed() {
     "本周截止",
     "本期新增",
     "其他在招岗位",
-    "武汉地点待确认",
+    "工作地点待确认",
     "已截止或取消",
   ];
   const leads = [
     ...new Map(
       (issue.leads || [])
+        .filter(
+          (l) =>
+            cityOf(l) === city && (!l.end || Date.parse(l.end) >= Date.now()),
+        )
         .filter(
           (l) =>
             tab !== "中小学招聘" ||
@@ -184,16 +227,37 @@ function feed() {
   ];
   main.innerHTML =
     '<section class="hero"><small class="date">最近成功更新 · 北京时间 ' +
-    e(dateText(issue.publishedAt)) +
-    "</small><h1>武汉求职早报</h1><p>" +
+    e(
+      issue.cityUpdated?.[city]
+        ? dateText(issue.cityUpdated[city])
+        : city === "武汉" && !issue.cityUpdated
+          ? dateText(issue.publishedAt)
+          : "暂无成功记录",
+    ) +
+    "</small><h1>" +
+    city +
+    "求职早报</h1><p>" +
     (!issue.publishedAt
       ? "初始岗位快照"
-      : issue.newIds?.length
-        ? "本期新增 " + issue.newIds.length + " 个可核对岗位"
+      : newCount
+        ? "本期新增 " + newCount + " 个可核对岗位"
         : "本次未发现新增岗位") +
     " · " +
     leads.length +
     ' 条待核公告</p></section><div class="tabs">' +
+    ["武汉", "南京"]
+      .map(
+        (name) =>
+          '<button type="button" data-city="' +
+          name +
+          '" class="' +
+          (name === city ? "active" : "") +
+          '">' +
+          name +
+          "</button>",
+      )
+      .join("") +
+    '</div><div class="tabs">' +
     ["全部", "中小学招聘", "事业编考试", "收藏", "已报名"]
       .map(
         (t) =>
@@ -248,6 +312,7 @@ function feed() {
       .join("") +
     "</details><details><summary>来源核验记录</summary>" +
     issue.sources
+      .filter((source) => cityOf(source) === city)
       .map(
         (s) =>
           '<p class="source"><b>' +
@@ -359,7 +424,8 @@ const fields = {
   english: "英语证书",
   score: "英语成绩",
   mandarin: "普通话等级",
-  district: "意向区",
+  district: "武汉意向区",
+  nanjingDistrict: "南京意向区",
 };
 const options = (list, value) =>
   list
@@ -400,6 +466,7 @@ function form() {
   const select = {
     degree: ["", "本科", "硕士研究生", "博士研究生"],
     district: districts,
+    nanjingDistrict: nanjingDistricts,
     mandarin: ["", "三乙", "三甲", "二乙", "二甲", "一乙", "一甲"],
   };
   main.innerHTML =
@@ -515,6 +582,13 @@ main.addEventListener("submit", (event) => {
 main.addEventListener("click", async (event) => {
   const t = event.target.closest("button");
   if (!t) return;
+  if (t.dataset.city) {
+    city = t.dataset.city;
+    try {
+      store("city", city);
+    } catch {}
+    feed();
+  }
   if (t.dataset.tab) {
     tab = t.dataset.tab;
     feed();

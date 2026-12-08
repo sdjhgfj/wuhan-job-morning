@@ -12,6 +12,26 @@ function nextIssue(previous, result, now) {
   const sameDay = previous.date === result.date ? previous.newIds || [] : [];
   return {
     ...result,
+    cityUpdated: Object.fromEntries(
+      ["武汉", "南京"].map((city) => [
+        city,
+        result.sources.some((s) => s.ok && (s.city || "武汉") === city)
+          ? now.toISOString()
+          : previous.cityUpdated?.[city] ||
+            (city === "武汉" ? previous.publishedAt : null),
+      ]),
+    ),
+    leads: [
+      ...result.leads,
+      ...["武汉", "南京"]
+        .filter(
+          (city) =>
+            !result.sources.some((s) => s.ok && (s.city || "武汉") === city),
+        )
+        .flatMap((city) =>
+          (previous.leads || []).filter((l) => (l.city || "武汉") === city),
+        ),
+    ],
     publishedAt: now.toISOString(),
     newIds: [...new Set([...sameDay, ...newIds])],
   };
