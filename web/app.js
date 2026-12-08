@@ -234,9 +234,7 @@ function feed() {
           ? dateText(issue.publishedAt)
           : "暂无成功记录",
     ) +
-    "</small><h1>" +
-    city +
-    "求职早报</h1><p>" +
+    "</small><h1>小陈求职早报</h1><p>" +
     (!issue.publishedAt
       ? "初始岗位快照"
       : newCount
@@ -647,10 +645,10 @@ document.querySelector("#calendar").onclick = () => {
     "DTSTART:" + stamp(next),
     "DURATION:PT5M",
     "RRULE:FREQ=WEEKLY;BYDAY=MO",
-    "SUMMARY:查看武汉求职早报",
+    "SUMMARY:查看小陈求职早报",
     ...(remote
       ? ["URL:" + base, "DESCRIPTION:打开本期早报 " + base]
-      : ["DESCRIPTION:打开武汉求职早报"]),
+      : ["DESCRIPTION:打开小陈求职早报"]),
     "BEGIN:VALARM",
     "ACTION:DISPLAY",
     "TRIGGER:PT0M",
@@ -665,7 +663,7 @@ document.querySelector("#calendar").onclick = () => {
   );
   const a = document.createElement("a");
   a.href = object;
-  a.download = "武汉求职早报-周一8点.ics";
+  a.download = "小陈求职早报-周一8点.ics";
   a.click();
   setTimeout(() => URL.revokeObjectURL(object), 1000);
   say("请导入周一提醒；已添加每日提醒的用户请删除旧的重复事件");
