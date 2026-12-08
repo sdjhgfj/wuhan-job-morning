@@ -2,6 +2,18 @@ const cheerio = require("cheerio"),
   Excel = require("exceljs"),
   crypto = require("crypto");
 const sources = require("./sources");
+const school =
+  /中小学|附小|附中|小学|初中|中学|高中|教育系统|教师招聘|校招教师/;
+function nature(text) {
+  const types = [
+    ["劳务派遣", /劳务派遣/],
+    ["聘期制", /聘期制/],
+    ["合同制", /合同制|聘用制|人事代理/],
+    ["事业编", /纳入.{0,12}事业编制|事业编制教师|事业单位公开招聘/],
+  ];
+  const matches = types.filter(([, pattern]) => pattern.test(text));
+  return matches.length === 1 ? matches[0][0] : "见原公告";
+}
 const hash = (s) =>
   crypto.createHash("sha256").update(s).digest("hex").slice(0, 28);
 function url(base, path) {
@@ -37,19 +49,27 @@ function rowsToJobs(rows, base) {
   for (const cells of rows) {
     const row = cells.map((c) => String(c || "").trim());
     if (
-      row.some((c) => /^(岗位名称|招聘岗位|职位名称|岗位名称及类别)$/.test(c))
+      row.some((c) =>
+        /^(岗位名称|招聘岗位|职位名称|岗位名称及类别|岗位|招聘岗位名称)$/.test(
+          c,
+        ),
+      )
     ) {
       header = row;
       continue;
     }
     if (!header) continue;
     const get = (re) => row[header.findIndex((c) => re.test(c))] || "";
-    const title = get(/^(岗位名称|招聘岗位|职位名称|岗位名称及类别)$/);
+    const title = get(
+      /^(岗位名称|招聘岗位|职位名称|岗位名称及类别|岗位|招聘岗位名称)$/,
+    );
     if (!title || /合计|小计/.test(title)) continue;
     const unit =
       get(/^(用人单位|招聘单位|单位名称|招聘单位名称)$/) || base.unit;
     const code = get(/岗位代码|职位代码/),
-      count = get(/^(招聘人数|计划数|招聘计划数|岗位人数)$/);
+      count = get(
+        /^(招聘人数|计划数|招聘计划数|岗位人数|计划人数|招聘数量|招聘计划)$/,
+      );
     let location = get(/工作地点|工作地址/) || base.location;
     if (
       /湖北/.test(location) &&
@@ -77,6 +97,11 @@ function rowsToJobs(rows, base) {
       code,
       count,
       location,
+      school: school.test(unit + title + base.title),
+      nature:
+        nature(get(/用工|编制|聘用/)) === "见原公告"
+          ? base.nature
+          : nature(get(/用工|编制|聘用/)),
       district:
         (location.match(
           /江岸区|江汉区|硚口区|汉阳区|武昌区|青山区|洪山区|东西湖区|汉南区|蔡甸区|江夏区|黄陂区|新洲区/,
@@ -104,10 +129,11 @@ async function article(a, src) {
     apply:
       anchors($, a.url).find((x) => /报名入口|在线报名|立即申请/.test(x.name))
         ?.url || "",
-    nature: "见原公告",
+    nature: nature(a.name + plain),
+    school: school.test(a.name),
   };
   const end = plain.match(
-    /(?:报名截止(?:时间)?|报名时间截止)[：:\s至为]*(20\d\d)年(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2})[:：](\d{2}))?/,
+    /(?:报名截止(?:时间)?|报名时间截止|请于|报名时间为)[：:\s至为]*(20\d\d)年(\d{1,2})月(\d{1,2})日(?:\s*(\d{1,2})[:：](\d{2}))?/,
   );
   if (end)
     base.end =
@@ -134,6 +160,25 @@ async function article(a, src) {
       );
     jobs.push(...rowsToJobs(rows, base));
   });
+  if (!jobs.length && src[3] === "school" && base.school) {
+    const inline = plain.matchAll(
+      /((?:小学|初中|高中)(?:英语|语文|数学|信息技术|信息科技|体育|音乐|美术|物理|化学|科学)教师)\s*[：:（(]?\s*(\d+|若干)\s*(?:名|人)/g,
+    );
+    for (const [, title, count] of inline) {
+      const unit =
+        a.name.split(/(?:20\d{2}|公开招聘|招聘)/)[0].trim() || src[0];
+      const id = hash(a.url + "|" + title);
+      if (!jobs.some((j) => j.id === id))
+        jobs.push({
+          ...base,
+          id,
+          title,
+          count,
+          unit,
+          rules: { verify: "专业、教资和通用条件见原公告" },
+        });
+    }
+  }
   for (const f of attachments
     .filter((f) => /\.xlsx(?:$|\?)/i.test(f.url))
     .slice(0, 4)) {
@@ -169,7 +214,9 @@ async function collect(day, previous) {
         const $ = cheerio.load((await fetchBytes(src[1])).toString()),
           all = anchors($, src[1]).filter(
             (a) =>
-              /招聘|招考|面试|核减|延期/.test(a.name) && a.name.length >= 9,
+              /招聘|招考|面试|复审|笔试|核减|延期|取消/.test(a.name) &&
+              a.name.length >= 9 &&
+              (src[3] !== "school" || school.test(a.name)),
           );
         const links = [...new Map(all.map((a) => [a.url, a])).values()].slice(
           0,
@@ -179,7 +226,19 @@ async function collect(day, previous) {
         for (const a of links) {
           try {
             const x = await article(a, src);
-            if (x.notice) notices[a.url] = x.notice;
+            if (
+              x.notice &&
+              !/名单|成绩|公示|面试|资格复审|笔试安排/.test(a.name)
+            )
+              notices[a.url] = x.notice;
+            x.lead.school = school.test(a.name);
+            if (src[0].startsWith("公考雷达")) {
+              leads.push({
+                ...x.lead,
+                title: a.name + "（转载线索，待核原公告）",
+              });
+              continue;
+            }
             if (/面试|资格复审|笔试安排|延期|核减|取消/.test(a.name)) {
               for (const j of jobs.values()) {
                 const identifier =
@@ -224,7 +283,8 @@ async function collect(day, previous) {
               (j) =>
                 j.end &&
                 Date.parse(j.end) >= Date.parse(day + "T00:00:00+08:00") &&
-                j.category !== "待核实",
+                j.category !== "待核实" &&
+                (src[3] !== "school" || j.school),
             );
             if (
               !verified.length &&
@@ -262,7 +322,7 @@ async function collect(day, previous) {
         }
         state.status = links.length
           ? "发现 " + links.length + " 篇，读取失败 " + failed + " 篇"
-          : "未发现可解析的公告入口";
+          : "未读取到公告（未找到可解析入口）";
         state.ok = links.length > failed;
         state.time = state.ok
           ? day

@@ -118,8 +118,22 @@ function group(j) {
   if (issue.newIds?.includes(j.id)) return "本期新增";
   return "其他在招岗位";
 }
+function isSchool(job) {
+  return (
+    job.school ??
+    (job.category === "教师" &&
+      /小学|附小|初中|高中|中学|附中|教育系统/.test(job.title + job.unit))
+  );
+}
+function schoolPriority(job) {
+  return /英语/.test(job.title) &&
+    /小学|初中/.test(job.title + (job.rules?.cert?.level || ""))
+    ? 0
+    : 1;
+}
 function feed() {
   let rows = issue.jobs.filter((j) => {
+    if (tab === "中小学招聘" && !isSchool(j)) return false;
     if (tab === "收藏") return marks[j.id]?.saved;
     if (tab === "已报名") return marks[j.id]?.applied;
     if (marks[j.id]?.applied && j.update) return true;
@@ -134,6 +148,7 @@ function feed() {
   });
   rows.sort(
     (a, b) =>
+      (tab === "中小学招聘" ? schoolPriority(a) - schoolPriority(b) : 0) ||
       match(profile, a).rank - match(profile, b).rank ||
       String(a.end || "9999").localeCompare(String(b.end || "9999")),
   );
@@ -146,7 +161,16 @@ function feed() {
     "已截止或取消",
   ];
   const leads = [
-    ...new Map((issue.leads || []).map((l) => [l.url, l])).values(),
+    ...new Map(
+      (issue.leads || [])
+        .filter(
+          (l) =>
+            tab !== "中小学招聘" ||
+            l.school ||
+            /小学|初中|高中|中学|教师招聘|教育系统/.test(l.title),
+        )
+        .map((l) => [l.url, l]),
+    ).values(),
   ];
   main.innerHTML =
     '<section class="hero"><small class="date">最近成功更新 · 北京时间 ' +
@@ -160,7 +184,7 @@ function feed() {
     " · " +
     leads.length +
     ' 条待核公告</p></section><div class="tabs">' +
-    ["全部", "收藏", "已报名"]
+    ["全部", "中小学招聘", "收藏", "已报名"]
       .map(
         (t) =>
           '<button data-tab="' +
@@ -500,7 +524,7 @@ document.querySelector("#calendar").onclick = () => {
   const now = Date.now();
   const next = new Date(now);
   next.setUTCHours(0, 0, 0, 0);
-  next.setUTCDate(next.getUTCDate() + (8 - next.getUTCDay()) % 7);
+  next.setUTCDate(next.getUTCDate() + ((8 - next.getUTCDay()) % 7));
   if (+next <= now) next.setUTCDate(next.getUTCDate() + 7);
   const stamp = (d) =>
     d
