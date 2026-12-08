@@ -1,0 +1,292 @@
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+  color: #233a32;
+  background: #f6f5ef;
+  font:
+    16px/1.65 "Source Sans 3",
+    "Microsoft YaHei",
+    sans-serif;
+}
+header {
+  border-bottom: 1px solid #cccec1;
+  background: #fbfaf5;
+}
+.frame {
+  max-width: 1000px;
+  padding: 0 28px;
+  margin: auto;
+}
+.mast,
+nav,
+.actions,
+.tabs,
+.heading {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.mast,
+.heading {
+  justify-content: space-between;
+}
+.mast {
+  min-height: 74px;
+}
+.brand {
+  color: #193f32;
+  font-size: 19px;
+  font-weight: bold;
+  text-decoration: none;
+}
+.brand b {
+  background: #1d493a;
+  color: white;
+  padding: 4px 9px;
+  margin-right: 6px;
+}
+.mast nav {
+  font-size: 14px;
+}
+main {
+  padding-bottom: 80px !important;
+}
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+h1,
+h2,
+.brand {
+  font-family: "Songti SC", SimSun, serif;
+}
+h1 {
+  font-size: clamp(32px, 6vw, 60px);
+  line-height: 1.2;
+  letter-spacing: -0.04em;
+}
+h2 {
+  font-size: 25px;
+}
+.hero {
+  padding: 42px 0 25px;
+  border-bottom: 3px double #6c7e6d;
+}
+.hero p,
+.muted,
+small {
+  color: #51665c;
+}
+.hero p {
+  margin-top: 10px;
+}
+.tabs {
+  gap: 7px;
+  padding: 18px 0;
+}
+.tabs button,
+.pill {
+  border-radius: 20px;
+}
+.active,
+.solid {
+  background: #204d3e;
+  color: white;
+  border-color: #204d3e;
+}
+a {
+  color: #1c614d;
+  text-underline-offset: 4px;
+}
+button,
+.btn,
+select,
+input {
+  font: inherit;
+}
+button,
+.btn {
+  cursor: pointer;
+  padding: 7px 14px;
+  border: 1px solid #b8c5b9;
+  background: #fffef9;
+  color: #244b3a;
+  border-radius: 7px;
+  text-decoration: none;
+  display: inline-block;
+}
+button:focus-visible,
+a:focus-visible {
+  outline: 3px solid #cc852d;
+}
+button.active,
+button.solid {
+  background: #204d3e;
+  color: white;
+}
+.section {
+  margin: 22px 0;
+}
+.card,
+details,
+.panel {
+  background: #fffef8;
+  border: 1px solid #d9ddcf;
+  padding: 22px;
+  border-radius: 12px;
+  margin: 12px 0;
+}
+.card h3 {
+  font-size: 22px;
+}
+.card h3 a {
+  text-decoration: none;
+}
+.facts,
+.pair,
+.formgrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px 24px;
+}
+.facts {
+  margin: 18px 0;
+}
+.facts span,
+.pair span,
+label span {
+  display: block;
+  color: #556b60;
+  font-size: 13px;
+}
+.pair {
+  border-top: 1px solid #dde1d5;
+  margin-top: 12px;
+  padding-top: 10px;
+}
+.pill {
+  font-size: 13px;
+  padding: 2px 10px;
+  background: #e4eee3;
+  color: #24543e;
+}
+.r1 {
+  background: #fbefd3;
+  color: #774f14;
+}
+.r2 {
+  background: #f7ded9;
+  color: #8c3929;
+}
+.actions {
+  gap: 8px;
+  margin: 12px 0;
+}
+.summary {
+  padding: 12px 16px;
+  background: #eef2e8;
+  border-left: 3px solid #78917b;
+  margin: 14px 0;
+}
+.back {
+  display: inline-block;
+  margin: 20px 0;
+}
+summary {
+  cursor: pointer;
+  font-weight: bold;
+}
+.notice {
+  overflow: auto;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.notice table {
+  font-size: 14px;
+}
+.card,
+.panel {
+  overflow-wrap: anywhere;
+}
+input,
+select {
+  width: 100%;
+  padding: 9px;
+  border: 1px solid #b8c5b9;
+  border-radius: 5px;
+  background: white;
+  color: inherit;
+}
+input[type="checkbox"] {
+  width: auto;
+}
+.source {
+  padding: 8px 0;
+  border-bottom: 1px solid #e2e4da;
+}
+.cert {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  gap: 8px;
+  margin: 10px 0;
+}
+#message:not(:empty) {
+  position: fixed;
+  bottom: 20px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: #17392f;
+  color: white;
+  padding: 10px 18px;
+  border-radius: 8px;
+}
+.date {
+  font-variant-numeric: tabular-nums;
+}
+.tabs {
+  border-bottom: 1px solid #cad1c4;
+}
+@media (max-width: 600px) {
+  .frame {
+    padding: 0 16px;
+  }
+  .mast {
+    min-height: 60px;
+    gap: 4px;
+  }
+  .mast nav {
+    gap: 8px;
+  }
+  .brand {
+    font-size: 16px;
+  }
+  .hero {
+    padding: 26px 0 18px;
+  }
+  .card,
+  details,
+  .panel {
+    padding: 15px;
+  }
+  .cert {
+    grid-template-columns: 1fr 1fr;
+  }
+  .tabs {
+    gap: 4px;
+  }
+  .tabs button {
+    font-size: 14px;
+    padding: 5px 10px;
+  }
+}
+@media (max-width: 360px) {
+  .formgrid,
+  .pair {
+    grid-template-columns: 1fr;
+  }
+}

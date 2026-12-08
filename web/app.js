@@ -1,0 +1,549 @@
+"use strict";
+const { blank, match, levels, categories, districts, deadline, day } =
+  window.jobModel;
+const issue = window.MORNING_ISSUE;
+const main = document.querySelector("#app");
+const escapes = {
+  "&": "&amp;",
+  "<": "&lt;",
+  ">": "&gt;",
+  '"': "&quot;",
+  "'": "&#39;",
+};
+const e = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => escapes[c]);
+function url(value) {
+  try {
+    const u = new URL(value);
+    return ["http:", "https:"].includes(u.protocol) ? u.href : "";
+  } catch {
+    return "";
+  }
+}
+function link(value, label) {
+  const href = url(value);
+  return href
+    ? '<a target="_blank" rel="noopener noreferrer" href="' +
+        e(href) +
+        '">' +
+        e(label) +
+        "</a>"
+    : "";
+}
+function read(key, fallback) {
+  try {
+    return JSON.parse(localStorage.getItem("wh-morning:" + key)) ?? fallback;
+  } catch {
+    return fallback;
+  }
+}
+function store(key, value) {
+  localStorage.setItem("wh-morning:" + key, JSON.stringify(value));
+}
+let profile = read("profile", null),
+  marks = read("marks", {}),
+  tab = "全部",
+  draft = null;
+function say(s) {
+  const el = document.querySelector("#message");
+  el.textContent = s;
+  clearTimeout(say.timer);
+  say.timer = setTimeout(() => (el.textContent = ""), 3200);
+}
+const badge = (s, n = 0) => '<span class="pill r' + n + '">' + e(s) + "</span>";
+const fact = (k, v) =>
+  "<div><span>" + e(k) + "</span>" + e(v || "待公布") + "</div>";
+const route = (j) => "#job/" + encodeURIComponent(j.id);
+const back = '<a class="back" href="#">← 返回早报</a>';
+function dateText(value) {
+  return value
+    ? new Intl.DateTimeFormat("zh-CN", {
+        timeZone: "Asia/Shanghai",
+        year: "numeric",
+        month: "2-digit",
+        day: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit",
+        hour12: false,
+      }).format(new Date(value))
+    : issue.date + "（初始快照）";
+}
+function facts(j) {
+  return (
+    '<div class="facts">' +
+    fact("工作地点", j.location) +
+    fact("招聘人数", j.count ? j.count + " 人" : "本岗位人数未公布") +
+    fact("用工性质", j.nature) +
+    fact("报名截止 · 北京时间", deadline(j.end)) +
+    "</div>"
+  );
+}
+function card(j) {
+  const m = match(profile, j);
+  return (
+    '<article class="card"><div class="heading"><small>' +
+    e(j.category) +
+    "</small>" +
+    badge(m.label, m.rank) +
+    '</div><h3><a href="' +
+    route(j) +
+    '">' +
+    e(j.title) +
+    "</a></h3><p>" +
+    e(j.unit) +
+    "</p>" +
+    facts(j) +
+    (marks[j.id]?.applied && j.update ? "<p>" + e(j.update) + "</p>" : "") +
+    '<p class="summary"><b>' +
+    e(m.summary.title) +
+    "</b>　" +
+    e(m.summary.requirement) +
+    '</p><a href="' +
+    route(j) +
+    '">查看岗位与资格对比 →</a></article>'
+  );
+}
+// The Beijing calendar week ends at the following Monday 00:00 (UTC+8).
+function endOfBeijingWeek(now) {
+  const local = new Date(now + 8 * 3600000);
+  local.setUTCHours(0, 0, 0, 0);
+  const daysUntilMonday = (8 - local.getUTCDay()) % 7 || 7;
+  local.setUTCDate(local.getUTCDate() + daysUntilMonday);
+  return local.getTime() - 8 * 3600000;
+}
+function group(j) {
+  if (marks[j.id]?.applied && j.update) return "已报名岗位进展";
+  if (j.cancelled || Date.parse(j.end) < Date.now()) return "已截止或取消";
+  if (!j.location || /待确认/.test(j.location)) return "武汉地点待确认";
+  if (Date.parse(j.end) < endOfBeijingWeek(Date.now())) return "本周截止";
+  if (issue.newIds?.includes(j.id)) return "本期新增";
+  return "其他在招岗位";
+}
+function feed() {
+  let rows = issue.jobs.filter((j) => {
+    if (tab === "收藏") return marks[j.id]?.saved;
+    if (tab === "已报名") return marks[j.id]?.applied;
+    if (marks[j.id]?.applied && j.update) return true;
+    return (
+      group(j) !== "已截止或取消" &&
+      (!profile ||
+        (profile.categories.includes(j.category) &&
+          (!j.district ||
+            profile.district === "武汉全市" ||
+            profile.district === j.district)))
+    );
+  });
+  rows.sort(
+    (a, b) =>
+      match(profile, a).rank - match(profile, b).rank ||
+      String(a.end || "9999").localeCompare(String(b.end || "9999")),
+  );
+  const groups = [
+    "已报名岗位进展",
+    "本周截止",
+    "本期新增",
+    "其他在招岗位",
+    "武汉地点待确认",
+    "已截止或取消",
+  ];
+  const leads = [
+    ...new Map((issue.leads || []).map((l) => [l.url, l])).values(),
+  ];
+  main.innerHTML =
+    '<section class="hero"><small class="date">最近成功更新 · 北京时间 ' +
+    e(dateText(issue.publishedAt)) +
+    "</small><h1>武汉求职早报</h1><p>" +
+    (!issue.publishedAt
+      ? "初始岗位快照"
+      : issue.newIds?.length
+        ? "本期新增 " + issue.newIds.length + " 个可核对岗位"
+        : "本次未发现新增岗位") +
+    " · " +
+    leads.length +
+    ' 条待核公告</p></section><div class="tabs">' +
+    ["全部", "收藏", "已报名"]
+      .map(
+        (t) =>
+          '<button data-tab="' +
+          t +
+          '" class="' +
+          (t === tab ? "active" : "") +
+          '">' +
+          t +
+          "</button>",
+      )
+      .join("") +
+    "</div>" +
+    groups
+      .map((g) => {
+        const jobs = rows.filter((j) => group(j) === g);
+        return jobs.length
+          ? '<section class="section"><h2>' +
+              g +
+              " <small>" +
+              jobs.length +
+              "</small></h2>" +
+              jobs.map(card).join("") +
+              "</section>"
+          : "";
+      })
+      .join("") +
+    (rows.length ? "" : '<p class="panel">当前列表暂无岗位。</p>') +
+    "<details><summary>待核公告 · " +
+    leads.length +
+    "</summary>" +
+    leads
+      .map((l) => '<p class="source">' + link(l.url, l.title) + "</p>")
+      .join("") +
+    "</details><details><summary>来源核验记录</summary>" +
+    issue.sources
+      .map(
+        (s) =>
+          '<p class="source"><b>' +
+          e(s.name) +
+          "</b>　" +
+          e(s.status) +
+          " <small>" +
+          e(s.time) +
+          "</small></p>",
+      )
+      .join("") +
+    "</details>";
+}
+function detail(id) {
+  const j = issue.jobs.find((item) => item.id === id);
+  if (!j) {
+    main.innerHTML = back + "<p>本期未找到该岗位。</p>";
+    return;
+  }
+  const m = match(profile, j),
+    mark = marks[id] || {},
+    notice = issue.notices?.[j.source];
+  main.innerHTML =
+    back +
+    '<section class="hero"><small>' +
+    e(j.category) +
+    "</small><h1>" +
+    e(j.title) +
+    "</h1><p>" +
+    e(j.unit) +
+    "</p></section>" +
+    facts(j) +
+    '<div class="facts">' +
+    fact("岗位代码", j.code) +
+    fact("开始报名", j.start) +
+    '</div><div class="actions"><button data-mark="saved">' +
+    (mark.saved ? "取消收藏" : "收藏") +
+    '</button><button data-mark="applied">' +
+    (mark.applied ? "撤销已报名" : "标记已报名") +
+    '</button><button id="share">分享岗位</button>' +
+    link(j.apply, "报名入口") +
+    "</div>" +
+    (j.update
+      ? '<section class="panel"><h2>最新进展</h2><p>' +
+        e(j.update) +
+        "</p>" +
+        fact(
+          "时间、地点及入围条件",
+          j.examInfo || "请查看进展公告确认本人是否入围",
+        ) +
+        link(j.updateUrl, "查看进展公告") +
+        "</section>"
+      : "") +
+    '<div class="heading"><h2>我的档案与岗位要求</h2><a href="#profile">编辑档案</a></div>' +
+    m.rows
+      .map(
+        (r) =>
+          '<article class="card"><div class="heading"><b>' +
+          e(r.title) +
+          "</b>" +
+          badge(r.status, r.rank) +
+          '</div><div class="pair">' +
+          fact("我的档案", r.mine) +
+          fact("岗位要求", r.requirement) +
+          "</div>" +
+          (r.note && r.rank ? "<small>" + e(r.note) + "</small>" : "") +
+          "</article>",
+      )
+      .join("") +
+    '<details id="notice"><summary>查看公告原文</summary><p>' +
+    link(j.source, "前往发布网站") +
+    "</p>" +
+    (notice
+      ? '<div class="notice"></div>'
+      : "<p>本期未收录正文，可前往发布网站阅读。</p>") +
+    (j.attachments || [])
+      .map((a) => "<p>" + link(a.url, a.name) + "</p>")
+      .join("") +
+    "</details>";
+  if (notice) {
+    const box = main.querySelector(".notice");
+    const doc = new DOMParser().parseFromString(notice.html, "text/html");
+    function safe(node) {
+      if (node.nodeType === 3) return document.createTextNode(node.textContent);
+      const allowed =
+        "P DIV SPAN BR STRONG B EM I H1 H2 H3 H4 H5 UL OL LI TABLE THEAD TBODY TR TH TD BLOCKQUOTE".split(
+          " ",
+        );
+      if (!allowed.includes(node.nodeName)) return document.createTextNode("");
+      const el = document.createElement(node.nodeName.toLowerCase());
+      for (const key of ["rowspan", "colspan"])
+        if (/^[1-9][0-9]?$/.test(node.getAttribute(key) || ""))
+          el.setAttribute(key, node.getAttribute(key));
+      el.append(...Array.from(node.childNodes, safe));
+      return el;
+    }
+    box.append(...Array.from(doc.body.childNodes, safe));
+  }
+}
+const fields = {
+  school: "毕业院校",
+  degree: "学历",
+  graduation: "预计毕业年月",
+  bachelor: "本科专业",
+  master: "硕士专业",
+  direction: "研究方向",
+  english: "英语证书",
+  score: "英语成绩",
+  mandarin: "普通话等级",
+  district: "意向区",
+};
+const options = (list, value) =>
+  list
+    .map(
+      (v) =>
+        "<option " + (v === value ? "selected" : "") + ">" + e(v) + "</option>",
+    )
+    .join("");
+function validate(raw) {
+  if (
+    !raw ||
+    typeof raw !== "object" ||
+    !Array.isArray(raw.certs) ||
+    !Array.isArray(raw.categories)
+  )
+    throw Error("请选择求职档案 JSON 文件");
+  const p = blank();
+  for (const k of Object.keys(fields)) {
+    if (raw[k] != null && typeof raw[k] !== "string")
+      throw Error("档案字段格式有误");
+    p[k] = raw[k] ?? p[k];
+  }
+  p.categories = raw.categories.filter((c) => categories.includes(c));
+  p.certs = raw.certs.map((c) => {
+    if (
+      !c ||
+      !levels.includes(c.level) ||
+      typeof c.subject !== "string" ||
+      typeof c.status !== "string"
+    )
+      throw Error("教资记录格式有误");
+    return { level: c.level, subject: c.subject, status: c.status };
+  });
+  return p;
+}
+function form() {
+  if (!draft) draft = structuredClone(profile || blank());
+  const select = {
+    degree: ["", "本科", "硕士研究生", "博士研究生"],
+    district: districts,
+    mandarin: ["", "三乙", "三甲", "二乙", "二甲", "一乙", "一甲"],
+  };
+  main.innerHTML =
+    back +
+    '<section class="hero"><h1>我的求职档案</h1><p>档案和报名记录保存在当前浏览器。首次使用可导入私人档案。</p></section><form id="profileform"><div class="panel"><label>导入档案 JSON<input type="file" id="import" accept=".json,application/json"></label></div><div class="panel formgrid">' +
+    Object.entries(fields)
+      .map(
+        ([k, v]) =>
+          "<label><span>" +
+          v +
+          "</span>" +
+          (select[k]
+            ? '<select name="' +
+              k +
+              '">' +
+              options(select[k], draft[k]) +
+              "</select>"
+            : '<input name="' +
+              k +
+              '" type="' +
+              (k === "graduation"
+                ? "month"
+                : k === "score"
+                  ? "number"
+                  : "text") +
+              '" value="' +
+              e(draft[k]) +
+              '">') +
+          "</label>",
+      )
+      .join("") +
+    '</div><div class="panel"><h2>教师资格证</h2>' +
+    draft.certs
+      .map(
+        (c, i) =>
+          '<div class="cert"><select aria-label="学段" data-cert="' +
+          i +
+          '" data-key="level">' +
+          options(levels, c.level) +
+          '</select><input aria-label="教资学科" required data-cert="' +
+          i +
+          '" data-key="subject" value="' +
+          e(c.subject) +
+          '"><select aria-label="证书状态" data-cert="' +
+          i +
+          '" data-key="status">' +
+          options(["已取得", "待面试", "待认定", "备考中"], c.status) +
+          '</select><button type="button" data-remove="' +
+          i +
+          '">删除</button></div>',
+      )
+      .join("") +
+    '<button type="button" id="add">添加教资</button></div><div class="panel"><h2>岗位类别</h2>' +
+    categories
+      .map(
+        (c) =>
+          '<label><input type="checkbox" name="category" value="' +
+          c +
+          '" ' +
+          (draft.categories.includes(c) ? "checked" : "") +
+          "> " +
+          c +
+          "　</label>",
+      )
+      .join("") +
+    '</div><div class="actions"><button class="solid">保存档案</button><a href="#">取消</a></div></form>';
+}
+function render() {
+  const hash = location.hash.slice(1);
+  if (hash === "profile") form();
+  else {
+    draft = null;
+    if (hash.startsWith("job/")) detail(decodeURIComponent(hash.slice(4)));
+    else feed();
+  }
+}
+main.addEventListener("input", (event) => {
+  const t = event.target;
+  if (!draft) return;
+  if (t.dataset.cert !== undefined)
+    draft.certs[t.dataset.cert][t.dataset.key] = t.value;
+  else if (t.name === "category")
+    draft.categories = Array.from(
+      main.querySelectorAll("[name=category]:checked"),
+      (x) => x.value,
+    );
+  else if (Object.hasOwn(fields, t.name)) draft[t.name] = t.value;
+});
+main.addEventListener("change", async (event) => {
+  if (event.target.id !== "import") return;
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    draft = validate(JSON.parse(await file.text()));
+    form();
+    say("档案已载入，请保存");
+  } catch (err) {
+    say(err.message);
+  }
+});
+main.addEventListener("submit", (event) => {
+  event.preventDefault();
+  try {
+    const next = validate(draft);
+    store("profile", next);
+    profile = next;
+    location.hash = "";
+    say("已保存并重新匹配");
+  } catch (err) {
+    say(err.message);
+  }
+});
+main.addEventListener("click", async (event) => {
+  const t = event.target.closest("button");
+  if (!t) return;
+  if (t.dataset.tab) {
+    tab = t.dataset.tab;
+    feed();
+  }
+  if (t.dataset.remove !== undefined) {
+    draft.certs.splice(Number(t.dataset.remove), 1);
+    form();
+  }
+  if (t.id === "add") {
+    draft.certs.push({ level: "小学", subject: "", status: "备考中" });
+    form();
+  }
+  if (t.dataset.mark) {
+    const id = decodeURIComponent(location.hash.slice(5)),
+      m = { ...marks[id] };
+    m[t.dataset.mark] = !m[t.dataset.mark];
+    const next = { ...marks, [id]: m };
+    try {
+      store("marks", next);
+      marks = next;
+      detail(id);
+    } catch {
+      say("浏览器存储不可用");
+    }
+  }
+  if (t.id === "share") {
+    if (location.protocol === "file:") return say("上线后可分享固定岗位网址");
+    try {
+      await navigator.clipboard.writeText(location.href);
+      say("岗位链接已复制");
+    } catch {
+      prompt("复制岗位链接", location.href);
+    }
+  }
+});
+document.querySelector("#calendar").onclick = () => {
+  const now = Date.now();
+  const next = new Date(now);
+  next.setUTCHours(0, 0, 0, 0);
+  next.setUTCDate(next.getUTCDate() + (8 - next.getUTCDay()) % 7);
+  if (+next <= now) next.setUTCDate(next.getUTCDate() + 7);
+  const stamp = (d) =>
+    d
+      .toISOString()
+      .replace(/[-:]/g, "")
+      .replace(/\.\d{3}/, "");
+  const base = location.href.split("#")[0],
+    remote = /^https?:/.test(base);
+  const lines = [
+    "BEGIN:VCALENDAR",
+    "VERSION:2.0",
+    "PRODID:-//Wuhan Morning//CN",
+    "BEGIN:VEVENT",
+    "UID:wuhan-job-morning-monday-0800@weekly",
+    "DTSTAMP:" + stamp(new Date()),
+    "DTSTART:" + stamp(next),
+    "DURATION:PT5M",
+    "RRULE:FREQ=WEEKLY;BYDAY=MO",
+    "SUMMARY:查看武汉求职早报",
+    ...(remote
+      ? ["URL:" + base, "DESCRIPTION:打开本期早报 " + base]
+      : ["DESCRIPTION:打开武汉求职早报"]),
+    "BEGIN:VALARM",
+    "ACTION:DISPLAY",
+    "TRIGGER:PT0M",
+    "DESCRIPTION:查看本期岗位",
+    "END:VALARM",
+    "END:VEVENT",
+    "END:VCALENDAR",
+    "",
+  ];
+  const object = URL.createObjectURL(
+    new Blob([lines.join("\r\n")], { type: "text/calendar;charset=utf-8" }),
+  );
+  const a = document.createElement("a");
+  a.href = object;
+  a.download = "武汉求职早报-周一8点.ics";
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(object), 1000);
+  say("请导入周一提醒；已添加每日提醒的用户请删除旧的重复事件");
+};
+window.addEventListener("hashchange", () => {
+  render();
+  window.scrollTo(0, 0);
+});
+render();
