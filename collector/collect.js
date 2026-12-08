@@ -43,6 +43,48 @@ function anchors($, base) {
       name: a.name.replace(/^\d{2}20\d{2}-\d{2}\s+/, "").replace(/\s+/g, " "),
     }));
 }
+function official(source) {
+  const host = URL.canParse(source) ? new URL(source).hostname : "";
+  return /(?:^|\.)gov\.cn$|(?:^|\.)edu\.cn$|(?:^|\.)whptc\.org$/.test(host);
+}
+function publicExam(get, base, location, employment) {
+  if (
+    !official(base.source) ||
+    !/武汉|^(江岸|江汉|硚口|汉阳|武昌|青山|洪山|东西湖|汉南|蔡甸|江夏|黄陂|新洲)区/.test(
+      location,
+    ) ||
+    /待确认|待定|省内|分配|或|外派/.test(location)
+  )
+    return null;
+  const explicit =
+    /事业编制|事业编$/.test(employment) &&
+    !/非事业编|不纳入|不占/.test(employment);
+  const unified =
+    /事业单位.{0,12}公开招聘/.test(base.title) &&
+    !/编外|非事业编|合同制|派遣|聘期制|人事代理/.test(base.title + employment);
+  if (!explicit && !unified) return null;
+  const bachelor = get(/^本科(?:阶段)?(?:专业(?:名称)?(?:及代码)?(?:要求)?)$/);
+  const master = get(
+    /^(?:硕士|研究生)(?:阶段)?专业(?:名称)?(?:及代码)?(?:要求)?$/,
+  );
+  const general = get(/^(?:所学)?专业(?:名称)?(?:要求|限制)?$/);
+  const unrestricted = /^(?:专业)?不限$/.test(general) && !bachelor && !master;
+  const stages = { bachelor, master };
+  if (general && !unrestricted && !/^(?:专业)?不限$/.test(general)) {
+    const stage = get(/^学历(?:要求)?$/);
+    if (/^(?:硕士|硕士研究生|研究生)(?:及以上)?$/.test(stage) && !stages.master)
+      stages.master = general;
+    else if (/^本科$/.test(stage) && !stages.bachelor)
+      stages.bachelor = general;
+    else
+      return {
+        table: base.table || base.source,
+        stages: {},
+        unrestricted: false,
+      };
+  }
+  return { table: base.table || base.source, stages, unrestricted };
+}
 function rowsToJobs(rows, base) {
   const jobs = [];
   let header;
@@ -70,7 +112,8 @@ function rowsToJobs(rows, base) {
       count = get(
         /^(招聘人数|计划数|招聘计划数|岗位人数|计划人数|招聘数量|招聘计划)$/,
       );
-    let location = get(/工作地点|工作地址/) || base.location;
+    let location = get(/工作地点|工作地址|工作区县/) || base.location;
+    const employment = get(/用工|编制|聘用/);
     if (
       /湖北/.test(location) &&
       !/武汉/.test(location) &&
@@ -97,6 +140,7 @@ function rowsToJobs(rows, base) {
       code,
       count,
       location,
+      publicExam: publicExam(get, base, location, employment),
       school: school.test(unit + title + base.title),
       nature:
         nature(get(/用工|编制|聘用/)) === "见原公告"
@@ -187,7 +231,7 @@ async function article(a, src) {
     wb.eachSheet((sh) => {
       const rows = [];
       sh.eachRow((r) => rows.push(r.values.slice(1).map((v) => v?.text || v)));
-      jobs.push(...rowsToJobs(rows, base));
+      jobs.push(...rowsToJobs(rows, { ...base, table: f.url }));
     });
   }
   return {
@@ -214,9 +258,13 @@ async function collect(day, previous) {
         const $ = cheerio.load((await fetchBytes(src[1])).toString()),
           all = anchors($, src[1]).filter(
             (a) =>
-              /招聘|招考|面试|复审|笔试|核减|延期|取消/.test(a.name) &&
+              /招聘|招考|面试|复审|笔试|核减|延期|取消|更正|勘误/.test(
+                a.name,
+              ) &&
               a.name.length >= 9 &&
-              (src[3] !== "school" || school.test(a.name)),
+              (src[3] !== "school" ||
+                school.test(a.name) ||
+                (official(a.url) && /事业单位/.test(a.name))),
           );
         const links = [...new Map(all.map((a) => [a.url, a])).values()].slice(
           0,
@@ -239,10 +287,20 @@ async function collect(day, previous) {
               });
               continue;
             }
-            if (/面试|资格复审|笔试安排|延期|核减|取消/.test(a.name)) {
+            if (
+              /面试|资格复审|笔试安排|延期|核减|取消|更正|勘误/.test(a.name)
+            ) {
               for (const j of jobs.values()) {
                 const identifier =
                   j.code && j.code !== "未公布" ? j.code : j.title;
+                if (
+                  /更正|勘误/.test(a.name) &&
+                  j.publicExam &&
+                  (x.links.includes(j.source) ||
+                    (j.code && j.code !== "未公布" && x.plain.includes(j.code)))
+                ) {
+                  j.professionReview = a.url;
+                }
                 if (
                   !x.links.includes(j.source) ||
                   !x.plain.includes(identifier)
@@ -284,7 +342,7 @@ async function collect(day, previous) {
                 j.end &&
                 Date.parse(j.end) >= Date.parse(day + "T00:00:00+08:00") &&
                 j.category !== "待核实" &&
-                (src[3] !== "school" || j.school),
+                (src[3] !== "school" || j.school || j.publicExam),
             );
             if (
               !verified.length &&
@@ -293,6 +351,10 @@ async function collect(day, previous) {
                   j.end &&
                   Date.parse(j.end) < Date.parse(day + "T00:00:00+08:00"),
               )
+            )
+              leads.push(x.lead);
+            if (
+              verified.some((j) => j.publicExam && !j.publicExam.unrestricted)
             )
               leads.push(x.lead);
             for (const j of verified) {
@@ -336,6 +398,13 @@ async function collect(day, previous) {
       }
     }),
   );
+  for (const job of jobs.values()) {
+    if (!job.professionReview) continue;
+    leads.push({
+      title: job.title + "（专业条件更正待复核）",
+      url: job.professionReview,
+    });
+  }
   const referenced = new Set(
     [...jobs.values()].map((j) => j.source).concat(leads.map((l) => l.url)),
   );

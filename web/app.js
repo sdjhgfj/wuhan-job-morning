@@ -1,6 +1,14 @@
 "use strict";
-const { blank, match, levels, categories, districts, deadline, day } =
-  window.jobModel;
+const {
+  examMajor,
+  blank,
+  match,
+  levels,
+  categories,
+  districts,
+  deadline,
+  day,
+} = window.jobModel;
 const issue = window.MORNING_ISSUE;
 const main = document.querySelector("#app");
 const escapes = {
@@ -133,6 +141,8 @@ function schoolPriority(job) {
 }
 function feed() {
   let rows = issue.jobs.filter((j) => {
+    if (tab === "事业编考试")
+      return group(j) !== "已截止或取消" && Boolean(examMajor(profile, j));
     if (tab === "中小学招聘" && !isSchool(j)) return false;
     if (tab === "收藏") return marks[j.id]?.saved;
     if (tab === "已报名") return marks[j.id]?.applied;
@@ -184,7 +194,7 @@ function feed() {
     " · " +
     leads.length +
     ' 条待核公告</p></section><div class="tabs">' +
-    ["全部", "中小学招聘", "收藏", "已报名"]
+    ["全部", "中小学招聘", "事业编考试", "收藏", "已报名"]
       .map(
         (t) =>
           '<button data-tab="' +
@@ -206,12 +216,30 @@ function feed() {
               " <small>" +
               jobs.length +
               "</small></h2>" +
-              jobs.map(card).join("") +
+              jobs
+                .map(
+                  (job) =>
+                    card(job) +
+                    (tab === "事业编考试"
+                      ? '<p class="summary">' +
+                        e(examMajor(profile, job)) +
+                        "　" +
+                        link(job.publicExam.table, "官方岗位表") +
+                        "</p>"
+                      : ""),
+                )
+                .join("") +
               "</section>"
           : "";
       })
       .join("") +
-    (rows.length ? "" : '<p class="panel">当前列表暂无岗位。</p>') +
+    (rows.length
+      ? ""
+      : '<p class="panel">' +
+        (tab === "事业编考试"
+          ? "本期暂无专业条件已确认的事业编岗位。"
+          : "当前列表暂无岗位。") +
+        "</p>") +
     "<details><summary>待核公告 · " +
     leads.length +
     "</summary>" +
@@ -324,7 +352,9 @@ const fields = {
   degree: "学历",
   graduation: "预计毕业年月",
   bachelor: "本科专业",
+  bachelorCode: "本科专业代码（选填）",
   master: "硕士专业",
+  masterCode: "硕士专业代码（选填）",
   direction: "研究方向",
   english: "英语证书",
   score: "英语成绩",

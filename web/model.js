@@ -24,7 +24,9 @@
     degree: "",
     graduation: "",
     bachelor: "",
+    bachelorCode: "",
     master: "",
+    masterCode: "",
     direction: "",
     certs: [],
     english: "",
@@ -199,7 +201,49 @@
   function day(t = Date.now()) {
     return new Date(t + 28800000).toISOString().slice(0, 10);
   }
+  function examMajor(profile, job) {
+    const rule = job.publicExam;
+    if (!rule || job.professionReview) return null;
+    if (rule.unrestricted) return "专业不限";
+    const requirements = Object.entries(rule.stages).filter(
+      ([, value]) => value && !/^(?:专业)?不限$/.test(value),
+    );
+    if (!profile || !requirements.length) return null;
+    const stageNames = { bachelor: "本科", master: "硕士" };
+    const matched = [];
+    for (const [stage, text] of requirements) {
+      if (
+        /相关|相近|专业类|等专业|参照|目录|不限|方向|及以上|以外|除外/.test(
+          text,
+        )
+      )
+        return null;
+      const normalize = (value) =>
+        String(value || "")
+          .normalize("NFKC")
+          .replace(/\s/g, "");
+      const options = normalize(text).split(/[、,，;；\n]|或/);
+      const hit = options.find((option) => {
+        const parts = option.match(
+          /^([^()]*?)(?:\(([0-9]{6}(?:[A-Z0-9]{0,2})?)\))?$/,
+        );
+        if (!parts || !parts[1] || /类$/.test(parts[1])) return false;
+        const code =
+          parts[2] ||
+          (/^[0-9]{6}[A-Z0-9]{0,2}$/.test(parts[1]) ? parts[1] : "");
+        const name = parts[1] === code ? "" : parts[1];
+        return (
+          (!name || normalize(profile[stage]) === name) &&
+          (!code || normalize(profile[stage + "Code"]) === code)
+        );
+      });
+      if (!hit) return null;
+      matched.push(stageNames[stage] + "匹配：" + hit);
+    }
+    return matched.join("；");
+  }
   window.jobModel = {
+    examMajor,
     blank,
     match,
     levels,
