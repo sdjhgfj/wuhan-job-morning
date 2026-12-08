@@ -251,11 +251,11 @@ function feed() {
       .map(
         (s) =>
           '<p class="source"><b>' +
-          e(s.name) +
+          (link(s.url, s.name) || e(s.name)) +
           "</b>　" +
           e(s.status) +
           " <small>" +
-          e(s.time) +
+          e(s.time ? "上次成功 " + s.time : "暂无成功记录") +
           "</small></p>",
       )
       .join("") +

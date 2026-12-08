@@ -23,12 +23,40 @@ function url(base, path) {
   } catch {}
   return "";
 }
+function failure(error) {
+  const code = error.status || error.cause?.code || error.code || error.name;
+  if (code === 404 || code === 410 || code === "ENOTFOUND")
+    return ["入口失效", code];
+  if ([401, 403, 429].includes(code)) return ["访问受限", code];
+  if (/timeout/i.test(code)) return ["访问超时", code];
+  if (/^E(?:CONN|PIPE|HOST|NET)|UND_ERR_SOCKET/.test(code))
+    return ["连接失败", code];
+  return [typeof code === "number" ? "网站返回错误" : "读取或解析失败", code];
+}
 async function fetchBytes(link) {
-  const r = await fetch(link, { signal: AbortSignal.timeout(9000) });
-  if (!r.ok) throw Error("HTTP " + r.status);
-  const b = Buffer.from(await r.arrayBuffer());
-  if (b.length > 12e6) throw Error("附件过大");
-  return b;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      const r = await fetch(link, { signal: AbortSignal.timeout(9000) });
+      if (!r.ok)
+        throw Object.assign(Error("HTTP " + r.status), { status: r.status });
+      const b = Buffer.from(await r.arrayBuffer());
+      if (b.length > 12e6) throw Error("附件过大");
+      return b;
+    } catch (error) {
+      const [reason, code] = failure(error);
+      if (
+        attempt ||
+        !(code >= 500 || reason === "连接失败" || reason === "访问超时")
+      )
+        throw error;
+      console.warn("[重试]", link, code);
+    }
+  }
+}
+function logFailure(stage, link, error) {
+  const [reason, code] = failure(error);
+  console.warn(stage, link, code, error.message);
+  return reason + "（" + code + "）";
 }
 function anchors($, base) {
   return $("a[href]")
@@ -227,7 +255,12 @@ async function article(a, src) {
     .filter((f) => /\.xlsx(?:$|\?)/i.test(f.url))
     .slice(0, 4)) {
     const wb = new Excel.Workbook();
-    await wb.xlsx.load(await fetchBytes(f.url));
+    try {
+      await wb.xlsx.load(await fetchBytes(f.url));
+    } catch (error) {
+      logFailure("[岗位表附件]", f.url, error);
+      throw error;
+    }
     wb.eachSheet((sh) => {
       const rows = [];
       sh.eachRow((r) => rows.push(r.values.slice(1).map((v) => v?.text || v)));
@@ -252,7 +285,7 @@ async function collect(day, previous) {
     states = [];
   await Promise.all(
     sources.map(async (src) => {
-      const state = { name: src[0], time: "", status: "待核验" };
+      const state = { name: src[0], url: src[1], time: "", status: "待核验" };
       states.push(state);
       try {
         const $ = cheerio.load((await fetchBytes(src[1])).toString()),
@@ -377,13 +410,14 @@ async function collect(day, previous) {
                 firstSeen: same?.firstSeen || day,
               });
             }
-          } catch {
+          } catch (error) {
+            logFailure("[正文或附件]", a.url, error);
             failed++;
             leads.push({ title: a.name + "（原文读取待重试）", url: a.url });
           }
         }
         state.status = links.length
-          ? "发现 " + links.length + " 篇，读取失败 " + failed + " 篇"
+          ? "发现 " + links.length + " 篇，正文或附件读取失败 " + failed + " 篇"
           : "未读取到公告（未找到可解析入口）";
         state.ok = links.length > failed;
         state.time = state.ok
@@ -392,9 +426,7 @@ async function collect(day, previous) {
       } catch (e) {
         state.time =
           previous?.sources?.find((s) => s.name === src[0])?.time || "";
-        state.status =
-          "采集失败，上次成功 " +
-          (previous?.sources?.find((s) => s.name === src[0])?.time || "未知");
+        state.status = logFailure("[公告列表]", src[1], e);
       }
     }),
   );
