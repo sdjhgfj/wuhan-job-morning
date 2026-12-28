@@ -135,12 +135,21 @@
           ? "要求在预计毕业前全职到岗，请确认能否提前入职"
           : "请确认可全职到岗日期",
       );
-    if (r.year)
+    if (job.primary && !job.intake && !r.year)
       add(
         "毕业届别",
         p.graduation && p.graduation.slice(0, 4) + "届",
-        r.year + "届",
-        p.graduation ? p.graduation.startsWith(String(r.year)) : null,
+        "未明确接受届别，请核对原公告",
+        null,
+      );
+    if (r.year || (job.primary && job.intake))
+      add(
+        "毕业届别",
+        p.graduation && p.graduation.slice(0, 4) + "届",
+        (r.year || job.intake) + "届",
+        p.graduation
+          ? p.graduation.startsWith(String(r.year || job.intake))
+          : null,
       );
     if (r.degree)
       ordered("学历", p.degree, r.degree, ["本科", "硕士研究生", "博士研究生"]);
@@ -177,7 +186,12 @@
         null,
       );
     if (!job.location || /待确认/.test(job.location))
-      add("工作地点", p.district, "武汉工作地点待确认", null);
+      add(
+        "工作地点",
+        job.city === "南京" ? p.nanjingDistrict : p.district,
+        (job.city || "武汉") + "工作地点待确认",
+        null,
+      );
     const rank = Math.max(...rows.map((x) => x.rank)),
       summary = rows.find((x) => x.rank === rank);
     return {
@@ -243,7 +257,71 @@
     }
     return matched.join("；");
   }
+  function active(j, now = Date.now()) {
+    return (
+      !j.closed &&
+      !j.cancelled &&
+      (!j.end ||
+        !Number.isFinite(Date.parse(j.end)) ||
+        Date.parse(j.end) >= now)
+    );
+  }
+  function daily(issue, city, now = Date.now()) {
+    const check = issue.checks?.[city];
+    const updated =
+      issue.cityUpdated?.[city] ||
+      (!issue.cityUpdated && city === "武汉" ? issue.publishedAt : null);
+    const today = day(now);
+    const attempted =
+      !!check?.checkedAt && day(Date.parse(check.checkedAt)) === today;
+    const fresh =
+      attempted &&
+      check.success > 0 &&
+      updated &&
+      day(Date.parse(updated)) === today;
+    const ids = new Set(issue.date === today ? issue.newIds : []);
+    const count = issue.jobs.filter(
+      (j) =>
+        (j.city || "武汉") === city &&
+        ids.has(j.id) &&
+        active(j, now) &&
+        (j.primary ||
+          (j.intake === 2027 &&
+            j.cityConfirmed &&
+            j.publishedDate >= "2026-01-01")),
+    ).length;
+    const candidates = (issue.leads || []).filter(
+      (l) =>
+        (l.city || "武汉") === city &&
+        active(l, now) &&
+        l.primaryCandidate &&
+        l.firstSeen === today,
+    ).length;
+    const priorToday = updated && day(Date.parse(updated)) === today;
+    const status = !attempted
+      ? "今日尚未更新"
+      : !check.success
+        ? priorToday
+          ? "本次全部来源失败，保留今日上次结果"
+          : "今日尚未更新，全部来源读取失败"
+        : check.partial
+          ? "部分来源失败"
+          : "检查完成";
+    const summary =
+      !fresh && !priorToday
+        ? "今日新增待确认"
+        : count || candidates
+          ? "今日新增 " + count + " 条岗位 · " + candidates + " 条待核线索"
+          : !fresh
+            ? "上次检查未发现新增"
+            : check.partial
+              ? "已读取的来源未发现新增"
+              : "今日没有新增";
+    return { check, updated, status, summary, fresh, count, candidates };
+  }
   window.jobModel = {
+    daily,
+    active,
     examMajor,
     blank,
     match,

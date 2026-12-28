@@ -80,10 +80,13 @@ function facts(j) {
     '<div class="facts">' +
     fact("工作地点", j.location) +
     fact("公告发布日期", j.publishedDate) +
-    fact("接受届别", j.intake ? j.intake + "届" : "见原公告") +
+    fact("接受届别", j.intake ? j.intake + "届" : "未明确，需核实") +
     fact("招聘人数", j.count ? j.count + " 人" : "本岗位人数未公布") +
     fact("用工性质", j.nature) +
-    fact("报名截止 · 北京时间", deadline(j.end)) +
+    fact(
+      "报名截止 · 北京时间",
+      j.end ? deadline(j.end) : "未明确，请核实是否在招",
+    ) +
     "</div>"
   );
 }
@@ -91,8 +94,15 @@ function card(j) {
   const m = match(profile, j);
   return (
     '<article class="card"><div class="heading"><small>' +
-    e(j.category) +
+    e(
+      j.primary
+        ? [j.schoolType, "小学英语", j.primary].filter(Boolean).join(" · ")
+        : j.category,
+    ) +
     "</small>" +
+    (issue.date === day() && issue.newIds?.includes(j.id)
+      ? badge("今日新增")
+      : "") +
     badge(m.label, m.rank) +
     '</div><h3><a href="' +
     route(j) +
@@ -107,7 +117,19 @@ function card(j) {
     e(m.summary.title) +
     "</b>　" +
     e(m.summary.requirement) +
-    '</p><a href="' +
+    (m.rank === 2 ? " · 我的档案 " + e(m.summary.mine) : "") +
+    "</p>" +
+    (j.listingOnly
+      ? '<p class="muted">' +
+        e(
+          j.lastSeen && j.lastSeen !== day()
+            ? "上次发现于 " + j.lastSeen + "，请确认是否仍在招"
+            : "仅据公开列表整理，具体要求以发布方为准",
+        ) +
+        "</p>"
+      : "") +
+    (j.primary ? link(j.source, "查看招聘原文 ↗") + "　" : "") +
+    '<a href="' +
     route(j) +
     '">查看岗位与资格对比 →</a></article>'
   );
@@ -122,10 +144,10 @@ function endOfBeijingWeek(now) {
 }
 function group(j) {
   if (marks[j.id]?.applied && j.update) return "已报名岗位进展";
-  if (j.cancelled || Date.parse(j.end) < Date.now()) return "已截止或取消";
+  if (!window.jobModel.active(j)) return "已截止或取消";
   if (!j.location || /待确认/.test(j.location)) return "工作地点待确认";
   if (Date.parse(j.end) < endOfBeijingWeek(Date.now())) return "本周截止";
-  if (issue.newIds?.includes(j.id)) return "本期新增";
+  if (issue.date === day() && issue.newIds?.includes(j.id)) return "今日新增";
   return "其他在招岗位";
 }
 function isSchool(job) {
@@ -158,18 +180,131 @@ const nanjingDistricts = [
   "高淳区",
   "江北新区",
 ];
+function dashboard() {
+  const d = window.jobModel.daily(issue, city);
+  const checked = d.check?.checkedAt;
+  return (
+    '<section class="hero daily"><div class="heading"><h1>小陈求职早报</h1><small>每天 07:15 计划检查 · 北京时间</small></div>' +
+    '<div class="city-line"><div class="tabs">' +
+    ["武汉", "南京"]
+      .map(
+        (c) =>
+          '<button data-city="' +
+          c +
+          '" aria-pressed="' +
+          (c === city) +
+          '" class="' +
+          (c === city ? "active" : "") +
+          '">' +
+          c +
+          "</button>",
+      )
+      .join("") +
+    "</div>" +
+    badge(
+      d.status,
+      d.fresh ? (d.check.partial ? 1 : 0) : d.check?.success === 0 ? 2 : 1,
+    ) +
+    "</div>" +
+    '<div class="check-line"><b>' +
+    e(d.summary) +
+    "</b>" +
+    (d.check
+      ? '<a href="#sources" id="coverage">已读取 ' +
+        d.check.success +
+        " / " +
+        d.check.total +
+        " 个来源</a>"
+      : "") +
+    "</div>" +
+    '<div class="check-line date"><small>最近检查　' +
+    e(checked ? dateText(checked) : "暂无记录") +
+    "</small>" +
+    "<small>最近成功更新　" +
+    e(d.updated ? dateText(d.updated) : "暂无成功记录") +
+    "</small></div></section>"
+  );
+}
+function primaryGroup(j) {
+  const m = match(profile, j);
+  if (m.rank === 2) return "已知条件不符";
+  if (
+    !profile ||
+    !j.intake ||
+    !j.cityConfirmed ||
+    !j.end ||
+    (m.rank === 1 && !m.rows.some((r) => r.rank === 0))
+  )
+    return "需要核实条件";
+  return "优先查看";
+}
+function candidatesPanel(leads) {
+  const options = leads.filter((l) => l.primaryCandidate);
+  const sources = issue.sources.filter(
+    (s) => cityOf(s) === city && s.school && (s.schoolType || !s.ok),
+  );
+  return (
+    (options.length
+      ? '<section class="section"><h2>可能包含小学英语的招聘公告 <small>' +
+        options.length +
+        '</small></h2><p class="muted">这些公告还需核对学科或工作地点。</p><div class="panel">' +
+        options
+          .map(
+            (l) =>
+              '<div class="source">' +
+              link(l.url, l.title) +
+              "<br><small>" +
+              e(
+                [
+                  l.sourceName,
+                  l.publishedDate,
+                  l.end ? "报名截止 " + deadline(l.end) : "",
+                  l.note,
+                ]
+                  .filter(Boolean)
+                  .join(" · "),
+              ) +
+              "</small></div>",
+          )
+          .join("") +
+        "</div></section>"
+      : "") +
+    (sources.length
+      ? '<details open><summary>学校招聘与人工查看入口</summary><p class="muted">仅供自行查询，入口数量不计入在招岗位。</p>' +
+        sources
+          .map(
+            (s) =>
+              '<p class="source">' +
+              link(s.url, s.name) +
+              "　<small>" +
+              e(s.ok ? "公开招聘栏目" : s.status) +
+              "</small></p>",
+          )
+          .join("") +
+        "</details>"
+      : "")
+  );
+}
 function feed() {
+  const primaryTab = tab === "小学英语";
   const cityJobs = issue.jobs.filter((j) => cityOf(j) === city);
-  const newCount = cityJobs.filter(
-    (j) =>
-      issue.newIds?.includes(j.id) &&
-      j.intake === 2027 &&
-      j.cityConfirmed &&
-      group(j) !== "已截止或取消",
-  ).length;
   const preferredDistrict =
     city === "南京" ? profile?.nanjingDistrict : profile?.district;
   let rows = cityJobs.filter((j) => {
+    if (primaryTab) return !!j.primary && window.jobModel.active(j);
+    if (j.primary && (tab === "全部" || tab === "中小学招聘"))
+      return window.jobModel.active(j) || (marks[j.id]?.applied && j.update);
+    if (
+      (tab === "事业编考试" || tab === "省考") &&
+      (j.listingOnly ||
+        j.primaryOnly ||
+        !j.cityConfirmed ||
+        j.intake !== 2027 ||
+        !(j.publishedDate >= "2026-01-01") ||
+        !Number.isFinite(Date.parse(j.end)) ||
+        !window.jobModel.active(j))
+    )
+      return false;
     if (
       tab !== "收藏" &&
       tab !== "已报名" &&
@@ -201,25 +336,32 @@ function feed() {
   });
   rows.sort(
     (a, b) =>
-      (tab === "中小学招聘" ? schoolPriority(a) - schoolPriority(b) : 0) ||
+      (tab === "中小学招聘"
+        ? Number(!!b.primary) - Number(!!a.primary) ||
+          schoolPriority(a) - schoolPriority(b)
+        : 0) ||
       match(profile, a).rank - match(profile, b).rank ||
+      (primaryTab
+        ? Number(!b.intake || b.intake === 2027) -
+            Number(!a.intake || a.intake === 2027) ||
+          Number(b.intake === 2027) - Number(a.intake === 2027)
+        : 0) ||
       String(a.end || "9999").localeCompare(String(b.end || "9999")),
   );
-  const groups = [
-    "已报名岗位进展",
-    "本周截止",
-    "本期新增",
-    "其他在招岗位",
-    "工作地点待确认",
-    "已截止或取消",
-  ];
+  const groups = primaryTab
+    ? ["优先查看", "需要核实条件", "已知条件不符"]
+    : [
+        "已报名岗位进展",
+        "本周截止",
+        "今日新增",
+        "其他在招岗位",
+        "工作地点待确认",
+        "已截止或取消",
+      ];
   const leads = [
     ...new Map(
       (issue.leads || [])
-        .filter(
-          (l) =>
-            cityOf(l) === city && (!l.end || Date.parse(l.end) >= Date.now()),
-        )
+        .filter((l) => cityOf(l) === city && window.jobModel.active(l))
         .filter(
           (l) =>
             (tab !== "省考" || l.civil || /公务员/.test(l.title)) &&
@@ -231,37 +373,9 @@ function feed() {
     ).values(),
   ];
   main.innerHTML =
-    '<section class="hero"><small class="date">最近成功更新 · 北京时间 ' +
-    e(
-      issue.cityUpdated?.[city]
-        ? dateText(issue.cityUpdated[city])
-        : city === "武汉" && !issue.cityUpdated
-          ? dateText(issue.publishedAt)
-          : "暂无成功记录",
-    ) +
-    "</small><h1>小陈求职早报</h1><p>" +
-    (!issue.publishedAt
-      ? "初始岗位快照"
-      : newCount
-        ? "本期新增 " + newCount + " 个可核对岗位"
-        : "本次未发现新增岗位") +
-    " · " +
-    leads.length +
-    ' 条待核公告</p></section><div class="tabs">' +
-    ["武汉", "南京"]
-      .map(
-        (name) =>
-          '<button type="button" data-city="' +
-          name +
-          '" class="' +
-          (name === city ? "active" : "") +
-          '">' +
-          name +
-          "</button>",
-      )
-      .join("") +
-    '</div><div class="tabs">' +
-    ["全部", "中小学招聘", "事业编考试", "省考", "收藏", "已报名"]
+    dashboard() +
+    '<div class="tabs categories">' +
+    ["全部", "小学英语", "中小学招聘", "事业编考试", "省考", "收藏", "已报名"]
       .map(
         (t) =>
           '<button data-tab="' +
@@ -274,9 +388,14 @@ function feed() {
       )
       .join("") +
     "</div>" +
+    (primaryTab
+      ? '<p class="focus-note">公办、民办和代课岗位均展示。按你的档案排序，届别或条件不符的也保留。</p>'
+      : "") +
     groups
       .map((g) => {
-        const jobs = rows.filter((j) => group(j) === g);
+        const jobs = rows.filter(
+          (j) => (primaryTab ? primaryGroup(j) : group(j)) === g,
+        );
         return jobs.length
           ? '<section class="section"><h2>' +
               g +
@@ -315,11 +434,13 @@ function feed() {
     (rows.length
       ? ""
       : '<p class="panel">' +
-        (tab === "事业编考试"
-          ? "本期暂无专业条件已确认的事业编岗位。"
-          : tab === "省考"
-            ? "本期暂无可确认符合专业和届别条件的省考职位。"
-            : "当前列表暂无岗位。") +
+        (primaryTab
+          ? "暂未读到明确写有小学英语的在招通知，可查看下方的综合公告和学校入口。"
+          : tab === "事业编考试"
+            ? "本期暂无专业条件已确认的事业编岗位。"
+            : tab === "省考"
+              ? "本期暂无可确认符合专业和届别条件的省考职位。"
+              : "当前列表暂无岗位。") +
         "</p>") +
     (tab === "省考"
       ? '<p class="panel">' +
@@ -339,13 +460,16 @@ function feed() {
             )) +
         "</p>"
       : "") +
-    "<details><summary>待核公告 · " +
-    leads.length +
-    "</summary>" +
-    leads
-      .map((l) => '<p class="source">' + link(l.url, l.title) + "</p>")
-      .join("") +
-    "</details><details><summary>来源核验记录</summary>" +
+    (primaryTab
+      ? candidatesPanel(leads)
+      : "<details><summary>待核公告 · " +
+        leads.length +
+        "</summary>" +
+        leads
+          .map((l) => '<p class="source">' + link(l.url, l.title) + "</p>")
+          .join("") +
+        "</details>") +
+    "<details id='sources'><summary>来源核验记录</summary>" +
     issue.sources
       .filter((source) => cityOf(source) === city)
       .map(
@@ -615,6 +739,13 @@ main.addEventListener("submit", (event) => {
   }
 });
 main.addEventListener("click", async (event) => {
+  if (event.target.closest("#coverage")) {
+    event.preventDefault();
+    const panel = document.querySelector("#sources");
+    panel.open = true;
+    panel.scrollIntoView();
+    return;
+  }
   const t = event.target.closest("button");
   if (!t) return;
   if (t.dataset.city) {

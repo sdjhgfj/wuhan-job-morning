@@ -251,7 +251,87 @@ input[type="checkbox"] {
 .tabs {
   border-bottom: 1px solid #cad1c4;
 }
+.hero.daily {
+  padding: 32px 0 20px;
+}
+.daily h1 {
+  font-size: clamp(32px, 5vw, 46px);
+}
+.city-line,
+.check-line {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 16px;
+}
+.daily .tabs {
+  border: 0;
+  padding: 14px 0;
+}
+.check-line {
+  font-size: 15px;
+  margin-top: 4px;
+}
+.check-line a {
+  font-size: 14px;
+}
+.focus-note {
+  color: #405c4e;
+  padding: 14px 0 0;
+  font-size: 14px;
+}
+.source {
+  overflow-wrap: anywhere;
+}
+.source:last-child {
+  border: 0;
+}
+.section h2 {
+  font-size: clamp(20px, 4vw, 25px);
+}
+.card p.muted {
+  margin-bottom: 8px;
+  font-size: 14px;
+}
+.categories .active {
+  font-weight: bold;
+}
 @media (max-width: 600px) {
+  .hero.daily {
+    padding: 20px 0 14px;
+  }
+  .daily .heading {
+    gap: 4px;
+  }
+  .check-line.date {
+    display: grid;
+    gap: 0;
+  }
+  .check-line.date small {
+    font-size: 13px;
+  }
+  .daily .pill {
+    max-width: 100%;
+  }
+  .tabs.categories {
+    padding: 12px 0;
+    gap: 6px;
+  }
+  .card h3 {
+    font-size: 19px;
+  }
+  .card .facts {
+    font-size: 14px;
+    gap: 12px;
+  }
+  .card .heading {
+    gap: 6px;
+  }
+  .mast {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
   .frame {
     padding: 0 16px;
   }

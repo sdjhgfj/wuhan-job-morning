@@ -23,7 +23,7 @@ Write-Host "准备公开发布到 $repo。请确认账号正确。"
 if ((Read-Host '输入 YES 发布') -cne 'YES') { return }
 if (!(Test-Path -LiteralPath '.git')) {
     Invoke-Checked git @('init','-b','main')
-    Invoke-Checked git @('add','--','.github/workflows/morning.yml','collector','web','package.json','package-lock.json','.gitignore','README.md','publish.ps1','发布到GitHub.cmd')
+    Invoke-Checked git @('add','--','.github/workflows/morning.yml','collector','web','tests','package.json','package-lock.json','.gitignore','README.md','publish.ps1','发布到GitHub.cmd')
     Invoke-Checked git @('-c','user.name=Wuhan Morning','-c','user.email=morning@users.noreply.github.com','commit','-m','发布武汉求职早报')
 }
 $remote = if ((git remote) -contains 'origin') { git remote get-url origin }

@@ -2,6 +2,14 @@ const cheerio = require("cheerio"),
   Excel = require("exceljs"),
   crypto = require("crypto");
 const sources = require("./sources");
+const {
+  listing,
+  roleOf,
+  possible,
+  deadlineOf,
+  canonical,
+} = require("./schools");
+const { publicFetch, sameSite } = require("./public");
 const school =
   /中小学|附小|附中|小学|初中|中学|高中|教育系统|教师招聘|校招教师/;
 const districts = {
@@ -79,6 +87,7 @@ function failure(error) {
     return ["入口失效", code];
   if ([401, 403, 429].includes(code)) return ["访问受限", code];
   if (/timeout|timedout/i.test(code)) return ["访问超时", code];
+  if (/CERT|TLS|SSL/.test(code)) return ["网站证书校验失败", code];
   if (/^E(?:CONN|PIPE|HOST|NET)|UND_ERR_SOCKET/.test(code))
     return ["连接失败", code];
   return [typeof code === "number" ? "网站返回错误" : "读取或解析失败", code];
@@ -86,10 +95,18 @@ function failure(error) {
 async function fetchBytes(link) {
   for (let attempt = 0; ; attempt++) {
     try {
-      const r = await fetch(link, { signal: AbortSignal.timeout(9000) });
+      const r = await publicFetch(link);
       if (!r.ok)
         throw Object.assign(Error("HTTP " + r.status), { status: r.status });
+      if (Number(r.headers.get("content-length")) > 12e6)
+        throw Error("附件过大");
       const b = Buffer.from(await r.arrayBuffer());
+      if (
+        /请完成验证|请输入验证码|<title>[^<]*(?:访问受限|登录|安全验证|Access Denied|Just a moment)/i.test(
+          b.toString("utf8", 0, 8192),
+        )
+      )
+        throw Object.assign(Error("仅保留公开入口"), { status: 403 });
       if (b.length > 12e6) throw Error("附件过大");
       return b;
     } catch (error) {
@@ -224,7 +241,14 @@ function rowsToJobs(rows, base) {
       .slice(0, 1800);
     jobs.push({
       ...base,
-      id: hash(base.source + "|" + unit + "|" + (code || title)),
+      id: hash(
+        base.source +
+          "|" +
+          unit +
+          "|" +
+          (code || title) +
+          (city === "南京" ? "|南京" : ""),
+      ),
       title,
       unit,
       code,
@@ -367,7 +391,7 @@ async function article(a, src) {
     }
   }
   for (const f of attachments
-    .filter((f) => /\.xlsx(?:$|\?)/i.test(f.url))
+    .filter((f) => /\.xlsx(?:$|\?)/i.test(f.url) && sameSite(a.url, f.url))
     .slice(0, 4)) {
     const wb = new Excel.Workbook();
     try {
@@ -401,7 +425,7 @@ async function article(a, src) {
     plain,
   };
 }
-async function collect(day, previous) {
+async function collect(day, previous, inputs = sources) {
   const notices = Object.assign({}, previous?.notices);
   const jobs = new Map(
       (previous?.jobs || []).map((j) => [
@@ -421,38 +445,94 @@ async function collect(day, previous) {
     leads = [],
     states = [];
   await Promise.all(
-    sources.map(async (src) => {
+    inputs.map(async (src) => {
       const state = {
         city: src[4] || "武汉",
         name: src[0],
         url: src[1],
+        school: src[3] === "school" || src[2] === "教师",
+        schoolType: src[5] === "private" ? "民办" : "",
+        ok: false,
         time: "",
         status: "待核验",
       };
       states.push(state);
       try {
-        const $ = cheerio.load((await fetchBytes(src[1])).toString()),
-          all = anchors($, src[1]).filter(
-            (a) =>
-              /招聘|招考|面试|复审|笔试|核减|延期|取消|更正|勘误/.test(
-                a.name,
-              ) &&
-              a.name.length >= 9 &&
-              (src[3] !== "civil" ||
-                (/公务员/.test(a.name) &&
-                  /公告|简章|职位表|职位简介表/.test(a.name))) &&
-              (src[3] !== "school" ||
-                school.test(a.name) ||
-                (official(a.url) && /事业单位/.test(a.name))),
-          );
-        const links = [...new Map(all.map((a) => [a.url, a])).values()].slice(
-          0,
-          12,
+        const $ = cheerio.load((await fetchBytes(src[1])).toString());
+        const listed = listing($, src, day);
+        for (const j of jobs.values()) {
+          if (
+            j.sourceName !== state.name ||
+            !j.listingOnly ||
+            !listed.ended.has(canonical(j.source))
+          )
+            continue;
+          j.closed = true;
+          j.end = listed.ended.get(canonical(j.source)) || j.end;
+        }
+        if (listed.ended.size) state.closedUrls = [...listed.ended.keys()];
+        for (const j of listed.jobs) {
+          const old = jobs.get(j.id);
+          jobs.set(j.id, {
+            ...old,
+            ...j,
+            closed: false,
+            firstSeen: old?.firstSeen || day,
+            lastSeen: day,
+            end: j.end || old?.end || "",
+            publishedDate: j.publishedDate || old?.publishedDate || "",
+          });
+        }
+        leads.push(...listed.leads);
+        const all = anchors($, src[1]).filter(
+          (a) =>
+            !listed.handled.has(a.url) &&
+            src[5] !== "private" &&
+            /招聘|招考|面试|复审|笔试|核减|延期|取消|更正|勘误/.test(a.name) &&
+            a.name.length >= 9 &&
+            (src[3] !== "civil" ||
+              (/公务员/.test(a.name) &&
+                /公告|简章|职位表|职位简介表/.test(a.name))) &&
+            (src[3] !== "school" ||
+              school.test(a.name) ||
+              (official(a.url) && /事业单位/.test(a.name))),
         );
+        const remaining = [...new Map(all.map((a) => [a.url, a])).values()];
+        const links = [];
+        let indexed = listed.jobs.length + listed.leads.length;
+        for (const a of remaining) {
+          if (
+            src[5] === "district" ||
+            /小学|教师|学校|教育系统|教育局|附中|附小/.test(a.name) ||
+            !sameSite(src[1], a.url) ||
+            src[0].startsWith("公考雷达")
+          ) {
+            if (
+              src[5] === "district" &&
+              !/教师|小学|学校|教育|中学/.test(a.name)
+            )
+              continue;
+            const end = deadlineOf(a.name);
+            if (end && end < day + "T00:00:00+08:00") continue;
+            leads.push({
+              title: a.name,
+              url: a.url,
+              city: state.city,
+              sourceName: state.name,
+              school: school.test(a.name),
+              civil: src[3] === "civil",
+              end,
+              primaryCandidate:
+                possible(a.name) && /招聘|招考|选聘/.test(a.name),
+            });
+            indexed++;
+          } else if (links.length < 12) links.push(a);
+        }
         let failed = 0;
         for (const a of links) {
           try {
             const x = await article(a, src);
+            x.lead.sourceName = state.name;
             if (
               x.notice &&
               !/名单|成绩|公示|面试|资格复审|笔试安排/.test(a.name)
@@ -461,13 +541,6 @@ async function collect(day, previous) {
             if (x.lead.publishedDate && x.lead.publishedDate < "2026-01-01")
               continue;
             x.lead.school = school.test(a.name);
-            if (src[0].startsWith("公考雷达")) {
-              leads.push({
-                ...x.lead,
-                title: a.name + "（转载线索，待核原公告）",
-              });
-              continue;
-            }
             if (
               /面试|资格复审|笔试安排|延期|核减|取消|更正|勘误/.test(a.name)
             ) {
@@ -534,6 +607,30 @@ async function collect(day, previous) {
                 j.category !== "待核实" &&
                 (src[3] !== "school" || j.school || j.publicExam),
             );
+            for (const j of x.jobs) {
+              if (
+                src[3] === "civil" ||
+                (j.publishedDate && j.publishedDate < "2026-01-01") ||
+                (j.end &&
+                  Date.parse(j.end) < Date.parse(day + "T00:00:00+08:00"))
+              )
+                continue;
+              const role = roleOf(j.title, j.unit);
+              if (!role) continue;
+              if (!j.cityConfirmed) {
+                x.lead.primaryCandidate = true;
+                x.lead.note = "小学英语岗位工作地点待核实";
+                continue;
+              }
+              j.primary = role;
+              j.school = true;
+              j.sourceName = state.name;
+              j.lastSeen = day;
+              if (!verified.includes(j)) {
+                j.primaryOnly = true;
+                verified.push(j);
+              }
+            }
             if (
               !verified.length &&
               !x.jobs.some(
@@ -558,6 +655,7 @@ async function collect(day, previous) {
                   j.unit &&
                   [...jobs.values()].find(
                     (old) =>
+                      (old.city || "武汉") === j.city &&
                       old.code === j.code &&
                       old.unit === j.unit &&
                       old.title === j.title &&
@@ -567,6 +665,7 @@ async function collect(day, previous) {
               jobs.set(id, {
                 ...same,
                 ...j,
+                primaryOnly: !!j.primaryOnly,
                 id,
                 firstSeen: same?.firstSeen || day,
               });
@@ -577,14 +676,41 @@ async function collect(day, previous) {
             leads.push({
               title: a.name + "（原文读取待重试）",
               url: a.url,
+              sourceName: state.name,
               city: state.city,
             });
           }
         }
-        state.status = links.length
-          ? "发现 " + links.length + " 篇，正文或附件读取失败 " + failed + " 篇"
-          : "未读取到公告（未找到可解析入口）";
-        state.ok = links.length > failed;
+        const recognizable =
+          src[5] === "private" &&
+          $("h3,h4,.job-item,a[href]")
+            .toArray()
+            .some(
+              (el) =>
+                /教师|助教|招聘公告/.test($(el).text()) &&
+                $(el).text().length < 110,
+            );
+        state.ok =
+          indexed > 0 ||
+          links.length > failed ||
+          recognizable ||
+          listed.ended.size > 0;
+        state.partial = failed > 0;
+        state.status =
+          indexed || links.length || recognizable || listed.ended.size
+            ? "列表收录 " +
+              indexed +
+              " 条，含小学英语 " +
+              listed.jobs.length +
+              " 条" +
+              (links.length
+                ? "，另查 " +
+                  links.length +
+                  " 篇，正文或附件失败 " +
+                  failed +
+                  " 篇"
+                : "")
+            : "未找到公告入口，请人工查看";
         state.time = state.ok
           ? day
           : previous?.sources?.find((s) => s.name === src[0])?.time || "";

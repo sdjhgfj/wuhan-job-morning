@@ -1,4 +1,4 @@
-name: 武汉求职早报
+name: 小陈求职早报
 on:
   workflow_dispatch:
     inputs:
@@ -7,7 +7,7 @@ on:
         type: boolean
         default: false
   schedule:
-    - cron: '15 23 * * 0'
+    - cron: '15 23 * * *' # 每天北京时间 07:15
 permissions: {}
 concurrency:
   group: morning-pages
@@ -16,6 +16,8 @@ jobs:
   collect:
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    outputs:
+      data_sha: ${{ steps.snapshot.outputs.sha }}
     permissions:
       contents: write
     steps:
@@ -29,6 +31,8 @@ jobs:
       - if: ${{ !inputs.publish_only }}
         run: npm ci --ignore-scripts --no-audit
       - if: ${{ !inputs.publish_only }}
+        run: npm test
+      - if: ${{ !inputs.publish_only }}
         run: npm run collect
       - name: 保存本期供下次比较
         if: ${{ !inputs.publish_only }}
@@ -37,11 +41,15 @@ jobs:
           git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
           git add web/issue.js
           if ! git diff --cached --quiet; then
-            git commit -m '更新武汉求职日报'
+            git commit -m '更新小陈求职早报与各市检查状态'
             git push origin HEAD:"$BRANCH"
           fi
         env:
           BRANCH: ${{ github.event.repository.default_branch }}
+      - name: 为本次发布生成独立的数据缓存地址
+        run: sed -i "s/issue.js?v=daily-1/issue.js?v=$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT/" web/index.html
+      - id: snapshot
+        run: echo "sha=$(sha256sum web/issue.js | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-pages-artifact@v4
         with:
           path: web
@@ -57,3 +65,21 @@ jobs:
     steps:
       - id: publish
         uses: actions/deploy-pages@v4
+      - name: 核对线上页面版本与本次实际检查记录
+        env:
+          SITE: ${{ steps.publish.outputs.page_url }}
+          EXPECTED: ${{ needs.collect.outputs.data_sha }}
+        run: |
+          version="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          for attempt in {1..8}; do
+            if curl -fsSL --max-time 15 "${SITE%/}/?check=$version-$attempt" | grep -Fq "issue.js?v=$version" &&
+               curl -fsSL --max-time 15 "${SITE%/}/issue.js?v=$version" -o "$RUNNER_TEMP/issue.js" &&
+               echo "$EXPECTED  $RUNNER_TEMP/issue.js" | sha256sum --check; then
+              echo "触发方式 $GITHUB_EVENT_NAME，线上数据与本次发布一致" >> "$GITHUB_STEP_SUMMARY"
+              node -e "const raw=require('fs').readFileSync(process.argv[1],'utf8'); const x=JSON.parse(raw.trim().slice('window.MORNING_ISSUE = '.length,-1)); for(const [c,s] of Object.entries(x.checks||{})) console.log(c,s.checkedAt,s.success+'/'+s.total,'最近成功',x.cityUpdated[c]||'暂无','  ')" "$RUNNER_TEMP/issue.js" >> "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo "::error::未能确认 Pages 已提供本次发布的数据"
+          exit 1
