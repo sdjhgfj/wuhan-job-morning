@@ -682,6 +682,20 @@ async function collect(day, previous, inputs = sources) {
         links.length > failed ||
         recognizable ||
         listed.ended.size > 0;
+      // 无独立网址的岗位随学校当前列表变化。只有确实读到同类岗位卡片时才判断下架。
+      if (
+        src[5] === "private" &&
+        state.ok &&
+        $("h4,.job-title,.position-title,.job-name,.zhaopin-item-right-info")
+          .toArray()
+          .some((el) => /教师|助教|小学[:：]|小学部[:：]/.test($(el).text()))
+      ) {
+        const present = new Set(listed.jobs.map((j) => j.id));
+        for (const j of jobs.values()) {
+          if (j.sourceName === state.name && j.inline && !present.has(j.id))
+            j.closed = true;
+        }
+      }
       state.partial = failed > 0;
       state.status =
         indexed || links.length || recognizable || listed.ended.size

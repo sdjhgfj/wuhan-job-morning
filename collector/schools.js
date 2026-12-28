@@ -60,6 +60,7 @@ function roleOf(text, unit = "") {
 }
 function possible(text) {
   const t = tidy(text);
+  if (/幼儿教师|幼教|幼师|早教/.test(t) && !/小学|附小/.test(t)) return false;
   if (/招聘网$|人才网$|招聘平台$|招聘系统$/.test(t)) return false;
   if (/大学|学院|高职|高等专科/.test(t) && !/附属|附小|小学|义务教育/.test(t))
     return false;
@@ -114,6 +115,31 @@ function canonical(href) {
   for (const k of [...u.searchParams.keys()])
     if (/^utm_|^from$|^spm$/i.test(k)) u.searchParams.delete(k);
   return u.href;
+}
+function distinctLeads(leads) {
+  const clean = (l) =>
+    tidy(l.title)
+      .replace(/^\d{1,2}\s*20\d\d-\d\d\s*/, "")
+      .replace(/\s*了解详情$/, "");
+  const key = (l) =>
+    (l.city || "武汉") +
+    "|" +
+    clean(l)
+      .replace(/^20\d\d年(?:度)?/, "")
+      .replace(/\(转载线索.*?\)$/, "")
+      .replace(/\s+/g, "");
+  const repost = (l) =>
+    /转载线索|公考雷达/.test(l.title + (l.sourceName || "")) ||
+    /gongkaoleida\.cn\//.test(l.url);
+  const originals = new Set(leads.filter((l) => !repost(l)).map(key));
+  return leads
+    .filter((l) => !(repost(l) && originals.has(key(l)) && key(l).length >= 14))
+    .map((l) => ({
+      ...l,
+      title: clean(l) || l.title,
+      primaryCandidate:
+        !!l.primaryCandidate && (possible(l.title) || !!roleOf(l.title)),
+    }));
 }
 function listing($, src, day) {
   const [name, root, , mode, city = "武汉", type] = src;
@@ -255,6 +281,8 @@ function listing($, src, day) {
       school: true,
       primary: role,
       listingOnly: true,
+      inline,
+      manualListing: false,
       schoolType: privateSchool
         ? "民办"
         : /民办|私立/.test(text)
@@ -347,4 +375,12 @@ function listing($, src, day) {
     ended,
   };
 }
-module.exports = { roleOf, possible, listing, canonical, idFor, deadlineOf };
+module.exports = {
+  roleOf,
+  possible,
+  listing,
+  canonical,
+  idFor,
+  deadlineOf,
+  distinctLeads,
+};

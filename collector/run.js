@@ -3,7 +3,7 @@ const path = require("node:path");
 const { collect } = require("./collect");
 const file = path.join(__dirname, "../web/issue.js");
 const prefix = "window.MORNING_ISSUE = ";
-const { canonical, roleOf, possible } = require("./schools");
+const { canonical, roleOf, possible, distinctLeads } = require("./schools");
 const cityOf = (item) => item.city || "武汉";
 const keyFor = (item) =>
   cityOf(item) + "|" + canonical(item.url || item.source);
@@ -108,7 +108,7 @@ function nextIssue(previous, result, now) {
     checks,
     cityUpdated,
     jobs,
-    leads,
+    leads: distinctLeads(leads),
     newIds: [...newIds],
     notices: any ? result.notices : previous.notices,
     publishedAt: any ? stamp : previous.publishedAt || null,

@@ -9,6 +9,25 @@ global.window = {};
 require("../web/model");
 const { active, match, blank, day, daily, examMajor } = window.jobModel;
 const today = "2026-12-14";
+test("跨网站的同名转载优先保留一手入口，不误删不同城市的招聘", () => {
+  const { distinctLeads } = require("../collector/schools");
+  const a = {
+    title: "武汉市青山区公立小学招聘教师简章（转载线索，待核原公告）",
+    city: "武汉",
+    url: "https://example.org/repost",
+  };
+  const b = {
+    title: "2026年武汉市青山区公立小学招聘教师简章",
+    city: "武汉",
+    url: "https://example.org/source",
+  };
+  assert.deepEqual(
+    distinctLeads([a, b]).map((l) => l.url),
+    [b.url],
+  );
+  assert.equal(distinctLeads([a, { ...b, city: "南京" }]).length, 2);
+  assert.equal(possible("附属学校幼儿教师公开招聘启事"), false);
+});
 test("访问规则读取超时后会重新请求，避免复用失败结果", async (t) => {
   const { publicFetch } = require("../collector/public");
   let requests = 0;

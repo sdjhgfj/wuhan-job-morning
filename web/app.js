@@ -122,13 +122,18 @@ function card(j) {
     (j.listingOnly
       ? '<p class="muted">' +
         e(
-          j.lastSeen && j.lastSeen !== day()
-            ? "上次发现于 " + j.lastSeen + "，请确认是否仍在招"
-            : "仅据公开列表整理，具体要求以发布方为准",
+          j.manualListing
+            ? "来自学校公开招聘栏目，本次自动检查未能确认，请点开核对是否仍在招"
+            : j.lastSeen && j.lastSeen !== day()
+              ? "上次发现于 " + j.lastSeen + "，请确认是否仍在招"
+              : "仅据公开列表整理，具体要求以发布方为准",
         ) +
         "</p>"
       : "") +
-    (j.primary ? link(j.source, "查看招聘原文 ↗") + "　" : "") +
+    (j.primary
+      ? link(j.source, j.inline ? "查看学校招聘栏目 ↗" : "查看招聘原文 ↗") +
+        "　"
+      : "") +
     '<a href="' +
     route(j) +
     '">查看岗位与资格对比 →</a></article>'
