@@ -9,6 +9,29 @@ global.window = {};
 require("../web/model");
 const { active, match, blank, day, daily, examMajor } = window.jobModel;
 const today = "2026-12-14";
+test("访问规则读取超时后会重新请求，避免复用失败结果", async (t) => {
+  const { publicFetch } = require("../collector/public");
+  let requests = 0;
+  t.mock.method(global, "fetch", async (href) => {
+    if (href.endsWith("/robots.txt")) {
+      if (++requests === 1) throw new DOMException("temporary", "TimeoutError");
+      return new Response("User-agent: *\nAllow: /\n");
+    }
+    return new Response("ok");
+  });
+  const site = "https://retry.example/jobs";
+  await assert.rejects(publicFetch(site), { name: "TimeoutError" });
+  assert.equal((await publicFetch(site)).ok, true);
+  assert.equal(requests, 2);
+});
+test("剔除招聘网站导航、高校和笔试通知", () => {
+  for (const t of [
+    "中小学教师招聘网",
+    "大学学院教师招聘",
+    "附属小学教师公开招聘笔试通知",
+  ])
+    assert.equal(possible(t), false);
+});
 const now = new Date(today + "T08:12:00+08:00");
 const src = [
   "武汉测试学校",

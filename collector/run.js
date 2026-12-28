@@ -88,6 +88,9 @@ function nextIssue(previous, result, now) {
   const leads = [];
   for (const [key, l] of retained) {
     if (l.end && Date.parse(l.end) < now.getTime()) continue;
+    if (/招聘网$|招聘平台$|人才网$|招聘系统$/.test(l.title)) continue;
+    if (l.primaryCandidate && !possible(l.title) && !roleOf(l.title))
+      l.primaryCandidate = false;
     if (
       !l.primaryCandidate &&
       l.school &&

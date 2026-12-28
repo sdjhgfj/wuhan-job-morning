@@ -24,7 +24,7 @@ if ((Read-Host '输入 YES 发布') -cne 'YES') { return }
 if (!(Test-Path -LiteralPath '.git')) {
     Invoke-Checked git @('init','-b','main')
     Invoke-Checked git @('add','--','.github/workflows/morning.yml','collector','web','tests','package.json','package-lock.json','.gitignore','README.md','publish.ps1','发布到GitHub.cmd')
-    Invoke-Checked git @('-c','user.name=Wuhan Morning','-c','user.email=morning@users.noreply.github.com','commit','-m','发布武汉求职早报')
+    Invoke-Checked git @('-c','user.name=Wuhan Morning','-c','user.email=morning@users.noreply.github.com','commit','-m','发布小陈求职早报')
 }
 $remote = if ((git remote) -contains 'origin') { git remote get-url origin }
 if (!$remote) { Invoke-Checked $cli @('repo','create',$repo,'--public','--source','.','--remote','origin') }
@@ -43,7 +43,7 @@ for ($i=0;$i -lt 12;$i++) {
     $run = & $cli run list --repo $repo --workflow morning.yml --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId'
     if ($run -match '^\d+$') {
         Invoke-Checked $cli @('run','watch',$run,'--repo',$repo,'--exit-status')
-        Write-Host "手动发布已完成。下次周一定时采集后请核对 schedule 运行日志和网页时间。"
+        Write-Host "手动发布已完成。每天北京时间 07:15 计划采集，可查看 schedule 运行摘要和网页时间。"
         break
     }
 }

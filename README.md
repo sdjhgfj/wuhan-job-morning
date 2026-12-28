@@ -12,7 +12,7 @@
 
 ## 每日更新
 
-每天北京时间 07:15 计划启动检查（UTC 23:15），任务队列可能延迟。日历仍是每周一早上 8 点。可在 [Actions](https://github.com/sdjhgfj/wuhan-job-morning/actions/workflows/morning.yml) 选择 Run workflow，保持 publish_only 关闭可重新采集。勾选该项只发布现有数据。首次周一提醒不代表定时检查已经完成。
+每天北京时间 07:15 计划启动检查（UTC 23:15），任务队列可能延迟。日历仍是每周一早上 8 点。可在 [Actions](https://github.com/sdjhgfj/wuhan-job-morning/actions/workflows/morning.yml) 选择 Run workflow，保持 publish_only 关闭可重新采集。勾选该项只发布现有数据。提醒响起后，请以网页显示的成功更新时间为准。
 
 两市分别显示最近检查、最近成功、读取来源比例与今日新增。部分失败时新增只反映已读到的内容。全部来源失败时只刷新检查状态，保留原有内容和成功时间。若当天尚未发布检查结果，首页会提示今日尚未更新。部署任务自动核对线上版本和数据，并在摘要中记录触发方式与各市读取结果。
 

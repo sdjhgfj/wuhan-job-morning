@@ -31,7 +31,7 @@ async function rulesFor(origin) {
   const r = await fetch(url, {
     headers,
     redirect: "manual",
-    signal: AbortSignal.timeout(9000),
+    signal: AbortSignal.timeout(16000),
   });
   if (r.status === 404 || r.status === 410) return robots(url, "");
   if (!r.ok)
@@ -43,7 +43,14 @@ async function rulesFor(origin) {
 async function publicFetch(href, root = href, redirects = 0) {
   if (!sameSite(root, href) || redirects > 3) throw restricted();
   const origin = new URL(href).origin;
-  if (!policies.has(origin)) policies.set(origin, rulesFor(origin));
+  if (!policies.has(origin)) {
+    const loading = rulesFor(origin).catch((error) => {
+      policies.delete(origin);
+      error.stage = "访问规则";
+      throw error;
+    });
+    policies.set(origin, loading);
+  }
   const rules = await policies.get(origin);
   if (!rules.isAllowed(href, agent)) throw restricted();
   const delay = Math.max(1000, 1000 * (rules.getCrawlDelay(agent) || 0));
@@ -54,7 +61,7 @@ async function publicFetch(href, root = href, redirects = 0) {
   const r = await fetch(href, {
     headers,
     redirect: "manual",
-    signal: AbortSignal.timeout(9000),
+    signal: AbortSignal.timeout(16000),
   });
   if (
     [301, 302, 303, 307, 308].includes(r.status) &&

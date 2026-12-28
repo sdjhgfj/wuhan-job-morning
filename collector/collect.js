@@ -116,14 +116,15 @@ async function fetchBytes(link) {
         !(code >= 500 || reason === "连接失败" || reason === "访问超时")
       )
         throw error;
-      console.warn("[重试]", link, code);
+      console.warn("[重试]", error.stage || "页面", link, code);
+      await new Promise((resolve) => setTimeout(resolve, 1200));
     }
   }
 }
 function logFailure(stage, link, error) {
   const [reason, code] = failure(error);
-  console.warn(stage, link, code, error.message);
-  return reason + "（" + code + "）";
+  console.warn(stage, error.stage || "", link, code, error.message);
+  return (error.stage ? error.stage + " · " : "") + reason + "（" + code + "）";
 }
 function anchors($, base) {
   return $("a[href]")
@@ -444,281 +445,273 @@ async function collect(day, previous, inputs = sources) {
     ),
     leads = [],
     states = [];
-  await Promise.all(
-    inputs.map(async (src) => {
-      const state = {
-        city: src[4] || "武汉",
-        name: src[0],
-        url: src[1],
-        school: src[3] === "school" || src[2] === "教师",
-        schoolType: src[5] === "private" ? "民办" : "",
-        ok: false,
-        time: "",
-        status: "待核验",
-      };
-      states.push(state);
-      try {
-        const $ = cheerio.load((await fetchBytes(src[1])).toString());
-        const listed = listing($, src, day);
-        for (const j of jobs.values()) {
+  async function checkSource(src) {
+    const state = {
+      city: src[4] || "武汉",
+      name: src[0],
+      url: src[1],
+      school: src[3] === "school" || src[2] === "教师",
+      schoolType: src[5] === "private" ? "民办" : "",
+      ok: false,
+      time: "",
+      status: "待核验",
+    };
+    states.push(state);
+    try {
+      const $ = cheerio.load((await fetchBytes(src[1])).toString());
+      const listed = listing($, src, day);
+      for (const j of jobs.values()) {
+        if (
+          j.sourceName !== state.name ||
+          !j.listingOnly ||
+          !listed.ended.has(canonical(j.source))
+        )
+          continue;
+        j.closed = true;
+        j.end = listed.ended.get(canonical(j.source)) || j.end;
+      }
+      if (listed.ended.size) state.closedUrls = [...listed.ended.keys()];
+      for (const j of listed.jobs) {
+        const old = jobs.get(j.id);
+        jobs.set(j.id, {
+          ...old,
+          ...j,
+          closed: false,
+          firstSeen: old?.firstSeen || day,
+          lastSeen: day,
+          end: j.end || old?.end || "",
+          publishedDate: j.publishedDate || old?.publishedDate || "",
+        });
+      }
+      leads.push(...listed.leads);
+      const all = anchors($, src[1]).filter(
+        (a) =>
+          !listed.handled.has(a.url) &&
+          src[5] !== "private" &&
+          /招聘|招考|面试|复审|笔试|核减|延期|取消|更正|勘误/.test(a.name) &&
+          a.name.length >= 9 &&
+          (src[3] !== "civil" ||
+            (/公务员/.test(a.name) &&
+              /公告|简章|职位表|职位简介表/.test(a.name))) &&
+          (src[3] !== "school" ||
+            school.test(a.name) ||
+            (official(a.url) && /事业单位/.test(a.name))),
+      );
+      const remaining = [...new Map(all.map((a) => [a.url, a])).values()];
+      const links = [];
+      let indexed = listed.jobs.length + listed.leads.length;
+      for (const a of remaining) {
+        if (
+          src[5] === "district" ||
+          /小学|教师|学校|教育系统|教育局|附中|附小/.test(a.name) ||
+          !sameSite(src[1], a.url) ||
+          src[0].startsWith("公考雷达")
+        ) {
+          if (src[5] === "district" && !/教师|小学|学校|教育|中学/.test(a.name))
+            continue;
+          const end = deadlineOf(a.name);
+          if (end && end < day + "T00:00:00+08:00") continue;
+          leads.push({
+            title: a.name,
+            url: a.url,
+            city: state.city,
+            sourceName: state.name,
+            school: school.test(a.name),
+            civil: src[3] === "civil",
+            end,
+            primaryCandidate: possible(a.name) && /招聘|招考|选聘/.test(a.name),
+          });
+          indexed++;
+        } else if (links.length < 12) links.push(a);
+      }
+      let failed = 0;
+      for (const a of links) {
+        try {
+          const x = await article(a, src);
+          x.lead.sourceName = state.name;
+          if (x.notice && !/名单|成绩|公示|面试|资格复审|笔试安排/.test(a.name))
+            notices[a.url] = x.notice;
+          if (x.lead.publishedDate && x.lead.publishedDate < "2026-01-01")
+            continue;
+          x.lead.school = school.test(a.name);
+          if (/面试|资格复审|笔试安排|延期|核减|取消|更正|勘误/.test(a.name)) {
+            for (const j of jobs.values()) {
+              const identifier =
+                j.code && j.code !== "未公布" ? j.code : j.title;
+              if (
+                /更正|勘误/.test(a.name) &&
+                (j.publicExam || j.civilExam) &&
+                (x.links.includes(j.source) ||
+                  (j.code && j.code !== "未公布" && x.plain.includes(j.code)))
+              ) {
+                j.professionReview = a.url;
+              }
+              if (!x.links.includes(j.source) || !x.plain.includes(identifier))
+                continue;
+              j.update = a.name + "（入围范围见公告）";
+              j.updateUrl = a.url;
+              const details = x.plain.match(
+                /(?:面试时间|笔试时间|复审时间|面试地点|笔试地点|入围条件)[：:][^。；]{1,95}/g,
+              );
+              j.examInfo = details ? details.slice(0, 4).join("；") : "";
+              const extension = x.plain.match(
+                /(?:延期至|延长至)(20\d{2})年(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[:：](\d{2})/,
+              );
+              if (extension && /报名/.test(a.name))
+                j.end =
+                  extension[1] +
+                  "-" +
+                  extension[2].padStart(2, "0") +
+                  "-" +
+                  extension[3].padStart(2, "0") +
+                  "T" +
+                  extension[4].padStart(2, "0") +
+                  ":" +
+                  extension[5] +
+                  ":00+08:00";
+              if (
+                /取消/.test(a.name) &&
+                j.code &&
+                x.plain.includes(j.code + "岗位取消")
+              )
+                j.cancelled = true;
+            }
+            leads.push(x.lead);
+            continue;
+          }
           if (
-            j.sourceName !== state.name ||
-            !j.listingOnly ||
-            !listed.ended.has(canonical(j.source))
+            x.lead.civil &&
+            x.lead.end &&
+            Date.parse(x.lead.end) < Date.parse(day + "T00:00:00+08:00")
           )
             continue;
-          j.closed = true;
-          j.end = listed.ended.get(canonical(j.source)) || j.end;
-        }
-        if (listed.ended.size) state.closedUrls = [...listed.ended.keys()];
-        for (const j of listed.jobs) {
-          const old = jobs.get(j.id);
-          jobs.set(j.id, {
-            ...old,
-            ...j,
-            closed: false,
-            firstSeen: old?.firstSeen || day,
-            lastSeen: day,
-            end: j.end || old?.end || "",
-            publishedDate: j.publishedDate || old?.publishedDate || "",
-          });
-        }
-        leads.push(...listed.leads);
-        const all = anchors($, src[1]).filter(
-          (a) =>
-            !listed.handled.has(a.url) &&
-            src[5] !== "private" &&
-            /招聘|招考|面试|复审|笔试|核减|延期|取消|更正|勘误/.test(a.name) &&
-            a.name.length >= 9 &&
-            (src[3] !== "civil" ||
-              (/公务员/.test(a.name) &&
-                /公告|简章|职位表|职位简介表/.test(a.name))) &&
-            (src[3] !== "school" ||
-              school.test(a.name) ||
-              (official(a.url) && /事业单位/.test(a.name))),
-        );
-        const remaining = [...new Map(all.map((a) => [a.url, a])).values()];
-        const links = [];
-        let indexed = listed.jobs.length + listed.leads.length;
-        for (const a of remaining) {
+          const verified = x.jobs.filter(
+            (j) =>
+              j.publishedDate >= "2026-01-01" &&
+              j.intake === 2027 &&
+              j.cityConfirmed &&
+              j.end &&
+              Date.parse(j.end) >= Date.parse(day + "T00:00:00+08:00") &&
+              j.category !== "待核实" &&
+              (src[3] !== "school" || j.school || j.publicExam),
+          );
+          for (const j of x.jobs) {
+            if (
+              src[3] === "civil" ||
+              (j.publishedDate && j.publishedDate < "2026-01-01") ||
+              (j.end && Date.parse(j.end) < Date.parse(day + "T00:00:00+08:00"))
+            )
+              continue;
+            const role = roleOf(j.title, j.unit);
+            if (!role) continue;
+            if (!j.cityConfirmed) {
+              x.lead.primaryCandidate = true;
+              x.lead.note = "小学英语岗位工作地点待核实";
+              continue;
+            }
+            j.primary = role;
+            j.school = true;
+            j.sourceName = state.name;
+            j.lastSeen = day;
+            if (!verified.includes(j)) {
+              j.primaryOnly = true;
+              verified.push(j);
+            }
+          }
           if (
-            src[5] === "district" ||
-            /小学|教师|学校|教育系统|教育局|附中|附小/.test(a.name) ||
-            !sameSite(src[1], a.url) ||
-            src[0].startsWith("公考雷达")
-          ) {
-            if (
-              src[5] === "district" &&
-              !/教师|小学|学校|教育|中学/.test(a.name)
-            )
-              continue;
-            const end = deadlineOf(a.name);
-            if (end && end < day + "T00:00:00+08:00") continue;
-            leads.push({
-              title: a.name,
-              url: a.url,
-              city: state.city,
-              sourceName: state.name,
-              school: school.test(a.name),
-              civil: src[3] === "civil",
-              end,
-              primaryCandidate:
-                possible(a.name) && /招聘|招考|选聘/.test(a.name),
-            });
-            indexed++;
-          } else if (links.length < 12) links.push(a);
-        }
-        let failed = 0;
-        for (const a of links) {
-          try {
-            const x = await article(a, src);
-            x.lead.sourceName = state.name;
-            if (
-              x.notice &&
-              !/名单|成绩|公示|面试|资格复审|笔试安排/.test(a.name)
-            )
-              notices[a.url] = x.notice;
-            if (x.lead.publishedDate && x.lead.publishedDate < "2026-01-01")
-              continue;
-            x.lead.school = school.test(a.name);
-            if (
-              /面试|资格复审|笔试安排|延期|核减|取消|更正|勘误/.test(a.name)
-            ) {
-              for (const j of jobs.values()) {
-                const identifier =
-                  j.code && j.code !== "未公布" ? j.code : j.title;
-                if (
-                  /更正|勘误/.test(a.name) &&
-                  (j.publicExam || j.civilExam) &&
-                  (x.links.includes(j.source) ||
-                    (j.code && j.code !== "未公布" && x.plain.includes(j.code)))
-                ) {
-                  j.professionReview = a.url;
-                }
-                if (
-                  !x.links.includes(j.source) ||
-                  !x.plain.includes(identifier)
-                )
-                  continue;
-                j.update = a.name + "（入围范围见公告）";
-                j.updateUrl = a.url;
-                const details = x.plain.match(
-                  /(?:面试时间|笔试时间|复审时间|面试地点|笔试地点|入围条件)[：:][^。；]{1,95}/g,
-                );
-                j.examInfo = details ? details.slice(0, 4).join("；") : "";
-                const extension = x.plain.match(
-                  /(?:延期至|延长至)(20\d{2})年(\d{1,2})月(\d{1,2})日\s*(\d{1,2})[:：](\d{2})/,
-                );
-                if (extension && /报名/.test(a.name))
-                  j.end =
-                    extension[1] +
-                    "-" +
-                    extension[2].padStart(2, "0") +
-                    "-" +
-                    extension[3].padStart(2, "0") +
-                    "T" +
-                    extension[4].padStart(2, "0") +
-                    ":" +
-                    extension[5] +
-                    ":00+08:00";
-                if (
-                  /取消/.test(a.name) &&
-                  j.code &&
-                  x.plain.includes(j.code + "岗位取消")
-                )
-                  j.cancelled = true;
-              }
-              leads.push(x.lead);
-              continue;
-            }
-            if (
-              x.lead.civil &&
-              x.lead.end &&
-              Date.parse(x.lead.end) < Date.parse(day + "T00:00:00+08:00")
-            )
-              continue;
-            const verified = x.jobs.filter(
+            !verified.length &&
+            !x.jobs.some(
               (j) =>
-                j.publishedDate >= "2026-01-01" &&
-                j.intake === 2027 &&
-                j.cityConfirmed &&
                 j.end &&
-                Date.parse(j.end) >= Date.parse(day + "T00:00:00+08:00") &&
-                j.category !== "待核实" &&
-                (src[3] !== "school" || j.school || j.publicExam),
-            );
-            for (const j of x.jobs) {
-              if (
-                src[3] === "civil" ||
-                (j.publishedDate && j.publishedDate < "2026-01-01") ||
-                (j.end &&
-                  Date.parse(j.end) < Date.parse(day + "T00:00:00+08:00"))
-              )
-                continue;
-              const role = roleOf(j.title, j.unit);
-              if (!role) continue;
-              if (!j.cityConfirmed) {
-                x.lead.primaryCandidate = true;
-                x.lead.note = "小学英语岗位工作地点待核实";
-                continue;
-              }
-              j.primary = role;
-              j.school = true;
-              j.sourceName = state.name;
-              j.lastSeen = day;
-              if (!verified.includes(j)) {
-                j.primaryOnly = true;
-                verified.push(j);
-              }
-            }
-            if (
-              !verified.length &&
-              !x.jobs.some(
-                (j) =>
-                  j.end &&
-                  Date.parse(j.end) < Date.parse(day + "T00:00:00+08:00"),
-              )
+                Date.parse(j.end) < Date.parse(day + "T00:00:00+08:00"),
             )
-              leads.push(x.lead);
-            if (
-              verified.some(
-                (j) =>
-                  (j.publicExam || j.civilExam) &&
-                  !(j.publicExam || j.civilExam).unrestricted,
-              )
+          )
+            leads.push(x.lead);
+          if (
+            verified.some(
+              (j) =>
+                (j.publicExam || j.civilExam) &&
+                !(j.publicExam || j.civilExam).unrestricted,
             )
-              leads.push(x.lead);
-            for (const j of verified) {
-              const same =
-                jobs.get(j.id) ||
-                (j.code &&
-                  j.unit &&
-                  [...jobs.values()].find(
-                    (old) =>
-                      (old.city || "武汉") === j.city &&
-                      old.code === j.code &&
-                      old.unit === j.unit &&
-                      old.title === j.title &&
-                      old.end === j.end,
-                  ));
-              const id = same ? same.id : j.id;
-              jobs.set(id, {
-                ...same,
-                ...j,
-                primaryOnly: !!j.primaryOnly,
-                id,
-                firstSeen: same?.firstSeen || day,
-              });
-            }
-          } catch (error) {
-            logFailure("[正文或附件]", a.url, error);
-            failed++;
-            leads.push({
-              title: a.name + "（原文读取待重试）",
-              url: a.url,
-              sourceName: state.name,
-              city: state.city,
+          )
+            leads.push(x.lead);
+          for (const j of verified) {
+            const same =
+              jobs.get(j.id) ||
+              (j.code &&
+                j.unit &&
+                [...jobs.values()].find(
+                  (old) =>
+                    (old.city || "武汉") === j.city &&
+                    old.code === j.code &&
+                    old.unit === j.unit &&
+                    old.title === j.title &&
+                    old.end === j.end,
+                ));
+            const id = same ? same.id : j.id;
+            jobs.set(id, {
+              ...same,
+              ...j,
+              primaryOnly: !!j.primaryOnly,
+              id,
+              firstSeen: same?.firstSeen || day,
             });
           }
+        } catch (error) {
+          logFailure("[正文或附件]", a.url, error);
+          failed++;
+          leads.push({
+            title: a.name + "（原文读取待重试）",
+            url: a.url,
+            sourceName: state.name,
+            city: state.city,
+          });
         }
-        const recognizable =
-          src[5] === "private" &&
-          $("h3,h4,.job-item,a[href]")
-            .toArray()
-            .some(
-              (el) =>
-                /教师|助教|招聘公告/.test($(el).text()) &&
-                $(el).text().length < 110,
-            );
-        state.ok =
-          indexed > 0 ||
-          links.length > failed ||
-          recognizable ||
-          listed.ended.size > 0;
-        state.partial = failed > 0;
-        state.status =
-          indexed || links.length || recognizable || listed.ended.size
-            ? "列表收录 " +
-              indexed +
-              " 条，含小学英语 " +
-              listed.jobs.length +
-              " 条" +
-              (links.length
-                ? "，另查 " +
-                  links.length +
-                  " 篇，正文或附件失败 " +
-                  failed +
-                  " 篇"
-                : "")
-            : "未找到公告入口，请人工查看";
-        state.time = state.ok
-          ? day
-          : previous?.sources?.find((s) => s.name === src[0])?.time || "";
-      } catch (e) {
-        state.time =
-          previous?.sources?.find((s) => s.name === src[0])?.time || "";
-        state.status = logFailure("[公告列表]", src[1], e);
       }
+      const recognizable =
+        src[5] === "private" &&
+        $("h3,h4,.job-item,a[href]")
+          .toArray()
+          .some(
+            (el) =>
+              /教师|助教|招聘公告/.test($(el).text()) &&
+              $(el).text().length < 110,
+          );
+      state.ok =
+        indexed > 0 ||
+        links.length > failed ||
+        recognizable ||
+        listed.ended.size > 0;
+      state.partial = failed > 0;
+      state.status =
+        indexed || links.length || recognizable || listed.ended.size
+          ? "列表收录 " +
+            indexed +
+            " 条，含小学英语 " +
+            listed.jobs.length +
+            " 条" +
+            (links.length
+              ? "，另查 " +
+                links.length +
+                " 篇，正文或附件失败 " +
+                failed +
+                " 篇"
+              : "")
+          : "未找到公告入口，请人工查看";
+      state.time = state.ok
+        ? day
+        : previous?.sources?.find((s) => s.name === src[0])?.time || "";
+    } catch (e) {
+      state.time =
+        previous?.sources?.find((s) => s.name === src[0])?.time || "";
+      state.status = logFailure("[公告列表]", src[1], e);
+    }
+  }
+  // 限制并发，避免大量站点同时建连。每个站点内部仍顺序访问。
+  const queue = inputs.values();
+  await Promise.all(
+    Array.from({ length: Math.min(inputs.length, 8) }, async () => {
+      for (const src of queue) await checkSource(src);
     }),
   );
   for (const job of jobs.values()) {

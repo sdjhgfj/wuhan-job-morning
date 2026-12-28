@@ -272,6 +272,17 @@
       issue.cityUpdated?.[city] ||
       (!issue.cityUpdated && city === "武汉" ? issue.publishedAt : null);
     const today = day(now);
+    if (check?.checkedAt && day(Date.parse(check.checkedAt)) > today) {
+      return {
+        check,
+        updated,
+        fresh: false,
+        count: 0,
+        candidates: 0,
+        status: "检查日期晚于设备日期",
+        summary: "日期不一致，今日新增待确认",
+      };
+    }
     const attempted =
       !!check?.checkedAt && day(Date.parse(check.checkedAt)) === today;
     const fresh =
